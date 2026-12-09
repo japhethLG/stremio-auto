@@ -39,9 +39,11 @@ class PeerDiscovery(
     private val peerId: ByteArray,
     private val listenPort: Int,
     private val onPeerFound: (PeerAddress) -> Unit,
+    private val shouldContinueDiscovery: () -> Boolean = { true },
 ) {
     private val sources = ConcurrentHashMap<String, SourceStat>()
     private val seenGlobal = ConcurrentHashMap.newKeySet<PeerAddress>()
+    private val peerBackoffMs = ConcurrentHashMap<PeerAddress, Pair<Long, Long>>()
     private val scheduler = Executors.newScheduledThreadPool(2) { r ->
         Thread(r, "bt-discovery").apply { isDaemon = true }
     }
@@ -51,6 +53,17 @@ class PeerDiscovery(
     val isRunning: Boolean get() = running.get()
 
     fun statsList(): List<SourceStat> = sources.values.toList()
+
+    fun markPeerFailed(addr: PeerAddress) {
+        val now = System.currentTimeMillis()
+        val prevDelay = peerBackoffMs[addr]?.second ?: INITIAL_BACKOFF_MS
+        val nextDelay = (prevDelay * 2L).coerceAtMost(MAX_BACKOFF_MS)
+        peerBackoffMs[addr] = (now + prevDelay) to nextDelay
+    }
+
+    fun markPeerSucceeded(addr: PeerAddress) {
+        peerBackoffMs.remove(addr)
+    }
 
     fun addSources(rawSources: List<String>) {
         for (raw in rawSources) {
@@ -80,7 +93,7 @@ class PeerDiscovery(
         }
         try {
             periodicTask = scheduler.scheduleAtFixedRate({
-                if (!running.get()) return@scheduleAtFixedRate
+                if (!running.get() || !shouldContinueDiscovery()) return@scheduleAtFixedRate
                 for ((url, stat) in sources.entries) {
                     if (!url.startsWith("peer:")) {
                         runCatching { querySource(url, stat) }
@@ -119,6 +132,7 @@ class PeerDiscovery(
     }
 
     private fun emitPeers(peers: List<PeerAddress>, stat: SourceStat) {
+        val now = System.currentTimeMillis()
         for (p in peers) {
             if (p.port !in 1..65535) continue
             stat.numFound.incrementAndGet()
@@ -126,8 +140,10 @@ class PeerDiscovery(
                 stat.numFoundUniq.incrementAndGet()
                 onPeerFound(p)
             } else {
-                // Still allow reconnect if engine wants it
-                onPeerFound(p)
+                val backoff = peerBackoffMs[p]
+                if (backoff == null || now >= backoff.first) {
+                    onPeerFound(p)
+                }
             }
         }
     }
@@ -318,6 +334,9 @@ class PeerDiscovery(
     }
 
     companion object {
+        private const val INITIAL_BACKOFF_MS = 30_000L
+        private const val MAX_BACKOFF_MS = 300_000L
+
         fun parseTrackerPeers(peersVal: BValue?): List<PeerAddress> = when (peersVal) {
             is BValue.BBytes -> parseCompactPeers(peersVal.bytes)
             is BValue.BList -> peersVal.items.mapNotNull { item ->

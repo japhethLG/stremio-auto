@@ -26,6 +26,7 @@ class PeerWire(
     private val callbacks: Callbacks,
     private val inboundSocket: Socket? = null,
     private val handshakeTimeoutMs: Int = 10_000,
+    private val allowSeeding: Boolean = true,
 ) {
     interface Callbacks {
         fun getRawInfoBytes(): ByteArray?
@@ -211,9 +212,10 @@ class PeerWire(
         if (bf != null && bf.any { it.toInt() != 0 }) {
             sendMessage(MSG_BITFIELD, bf)
         }
-        // Unchoke peers immediately so local seeding / interop works seamlessly
-        amChoking = false
-        sendMessage(MSG_UNCHOKE, EMPTY)
+        if (allowSeeding) {
+            amChoking = false
+            sendMessage(MSG_UNCHOKE, EMPTY)
+        }
     }
 
     private fun handleMessage(msgId: Int, payload: ByteArray) {
@@ -228,7 +230,7 @@ class PeerWire(
             }
             MSG_INTERESTED -> {
                 peerInterested = true
-                if (amChoking) {
+                if (allowSeeding && amChoking) {
                     amChoking = false
                     sendMessage(MSG_UNCHOKE, EMPTY)
                 }
@@ -268,7 +270,7 @@ class PeerWire(
                 }
             }
             MSG_REQUEST -> {
-                if (payload.size >= 12 && !amChoking) {
+                if (allowSeeding && payload.size >= 12 && !amChoking) {
                     val idx = readInt(payload, 0)
                     val begin = readInt(payload, 4)
                     val length = readInt(payload, 8)

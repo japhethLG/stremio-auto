@@ -173,10 +173,9 @@ class StreamsPage(
 
         job = scope.launch {
             try {
-                val streamsDef = async { repo.streams(meta.type, videoId) }
-                val serverDef = async { repo.isStreamingServerReachable() }
-                val groups = streamsDef.await()
-                val serverOk = serverDef.await()
+                val groups = repo.streams(meta.type, videoId)
+                val hasTorrents = groups.any { g -> g.streams.any { it.isTorrent } }
+                val serverOk = if (hasTorrents) repo.isStreamingServerReachable() else true
 
                 loadedGroups = groups
                 serverReachable = serverOk

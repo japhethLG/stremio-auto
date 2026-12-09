@@ -226,6 +226,15 @@ class SettingsActivity : Activity() {
         }
         serverCard.addView(serverRow)
         serverCard.addView(serverStatusTv)
+        serverCard.addView(
+            toggleRow(
+                "Limit torrent lookahead buffer (~48 MB, saves battery)",
+                "settings:torrent_windowed",
+                app.settings.torrentWindowedStreaming,
+            ) { checked ->
+                app.settings.torrentWindowedStreaming = checked
+            },
+        )
         refreshServerUi(app.settings.useBuiltInServer)
         body.addView(serverCard)
 
@@ -285,6 +294,9 @@ class SettingsActivity : Activity() {
         })
         playbackCard.addView(toggleRow("Keep playing when another car app is open", "settings:keep_bg", app.settings.keepPlayingInBackground) {
             app.settings.keepPlayingInBackground = it
+        })
+        playbackCard.addView(toggleRow("Limit car video resolution to 720p (saves battery)", "settings:limit_720p", app.settings.limitCarVideo720p) {
+            app.settings.limitCarVideo720p = it
         })
         body.addView(playbackCard)
 

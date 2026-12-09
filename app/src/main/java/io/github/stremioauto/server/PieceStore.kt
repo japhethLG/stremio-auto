@@ -45,6 +45,32 @@ class PieceStore(
 
     fun verifiedCount(): Int = lock.withLock { verified.cardinality() }
 
+    /** Returns up to [maxCount] missing piece indices >= [startFrom] in a single lock acquisition. */
+    fun nextMissingPieces(startFrom: Int, maxCount: Int): List<Int> = lock.withLock {
+        if (closed || maxCount <= 0) return emptyList()
+        val out = ArrayList<Int>(minOf(maxCount, 64))
+        var p = verified.nextClearBit(startFrom.coerceAtLeast(0))
+        while (p < metainfo.pieceCount && out.size < maxCount) {
+            out.add(p)
+            p = verified.nextClearBit(p + 1)
+        }
+        out
+    }
+
+    /** Counts verified pieces within [startPiece]..[endPieceInclusive] in a single lock acquisition. */
+    fun verifiedCountInRange(startPiece: Int, endPieceInclusive: Int): Int = lock.withLock {
+        if (closed || metainfo.pieceCount <= 0) return 0
+        val s = startPiece.coerceIn(0, metainfo.pieceCount - 1)
+        val e = endPieceInclusive.coerceIn(s, metainfo.pieceCount - 1)
+        var count = 0
+        var p = verified.nextSetBit(s)
+        while (p >= 0 && p <= e) {
+            count++
+            p = verified.nextSetBit(p + 1)
+        }
+        count
+    }
+
     fun bitfieldBytes(): ByteArray = lock.withLock {
         val byteLen = (metainfo.pieceCount + 7) / 8
         val out = ByteArray(byteLen)

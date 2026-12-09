@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.stremioauto.car.CarSurfaceHost
 import io.github.stremioauto.data.PlayRequest
+import io.github.stremioauto.server.BuiltInServerController
 
 /**
  * Process-wide bridge connecting the phone UI, MediaBrowserService, and live CarSurfaceHost.
@@ -146,6 +147,14 @@ object CarLink {
             if (pending == null) {
                 sharedSession?.setMetadata(null)
                 sharedSession?.setPlaybackState(buildPlaybackState(false))
+            }
+        }
+        if (!settings.keepPlayingInBackground) {
+            host?.player?.stop()
+            MediaService.stopPlaybackForeground(ctx)
+            BuiltInServerController.onCarDisconnected()
+            if (pending == null) {
+                sharedSession?.isActive = false
             }
         }
     }

@@ -553,12 +553,46 @@ class PlayerPage(
 
     fun showOverlayTemporarily() {
         if (errorPanel.visibility == View.VISIBLE || isCountdownVisible) return
+        syncSeekUi(player.positionMs, player.durationMs)
         overlay.visibility = View.VISIBLE
         ui.removeCallbacks(hideOverlay)
         if (!isTrackPickerVisible) {
             ui.postDelayed(hideOverlay, OVERLAY_TIMEOUT_MS)
         }
         maybeRefreshTorrentStats(force = true)
+    }
+
+    fun attachPlayerView() {
+        if (playerView.player !== player.exoPlayer) {
+            playerView.player = player.exoPlayer
+        }
+    }
+
+    fun detachPlayerView() {
+        playerView.player = null
+    }
+
+    fun reattachActivePlayback(request: PlayRequest) {
+        currentRequest = request
+        titleTv.text = request.name
+        subtitleTv.text = request.episodeLabel ?: request.addonName
+        nextBtn.visibility = if (request.nextEpisode() != null) View.VISIBLE else View.GONE
+        speedLabelTv.text = formatSpeedLabel(player.playbackSpeed)
+        errorPanel.visibility = View.GONE
+        bufferingSpinner.visibility = if (player.playbackState == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+        playPauseBtn.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        attachPlayerView()
+        applyVisualSettings()
+        syncSeekUi(player.positionMs, player.durationMs)
+    }
+
+    private fun syncSeekUi(positionMs: Long, durationMs: Long) {
+        val durSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
+        val posSec = (positionMs / 1000L).toInt().coerceAtLeast(0)
+        seekBar.max = durSec
+        seekBar.progress = posSec.coerceAtMost(durSec)
+        posTv.text = Gestures.clock(posSec.toLong())
+        durTv.text = Gestures.clock(durSec.toLong())
     }
 
     fun toggleOverlay() {
@@ -842,17 +876,13 @@ class PlayerPage(
 
     override fun onPositionTick(positionMs: Long, durationMs: Long) {
         if (currentRequest == null) return
-        val durSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
-        val posSec = (positionMs / 1000L).toInt().coerceAtLeast(0)
-        seekBar.max = durSec
-        seekBar.progress = posSec.coerceAtMost(durSec)
-        posTv.text = Gestures.clock(posSec.toLong())
-        durTv.text = Gestures.clock(durSec.toLong())
-
-        maybeRefreshTorrentStats()
+        if (overlay.visibility == View.VISIBLE) {
+            syncSeekUi(positionMs, durationMs)
+            maybeRefreshTorrentStats()
+        }
 
         val now = SystemClock.uptimeMillis()
-        if (player.isPlaying && now - lastSavedAt >= 5000L) {
+        if (player.isPlaying && now - lastSavedAt >= PROGRESS_SAVE_INTERVAL_MS) {
             lastSavedAt = now
             saveProgressNow()
         }
@@ -951,6 +981,7 @@ class PlayerPage(
 
     companion object {
         private const val OVERLAY_TIMEOUT_MS = 5500L
+        private const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
         private val SPEED_STEPS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
         private fun formatSpeedLabel(speed: Float): String =

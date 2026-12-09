@@ -31,6 +31,7 @@ import io.github.stremioauto.data.Settings
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamResolver
 import io.github.stremioauto.data.SubtitleItem
+import io.github.stremioauto.server.BuiltInServerController
 
 data class TrackChoice(
     val id: String,
@@ -75,7 +76,9 @@ class CarPlayer(
                 .build()
         }
     }
-        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        // Prefer low-power hardware MediaCodec for standard AAC/MP3/Opus while reserving
+        // Jellyfin FFmpeg for codecs MediaCodec cannot decode (AC3/EAC3/DTS/TrueHD).
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         .setEnableDecoderFallback(true)
 
     private val audioAttributes = AudioAttributes.Builder()
@@ -164,13 +167,37 @@ class CarPlayer(
     val positionMs: Long get() = exoPlayer.currentPosition.coerceAtLeast(0L)
     val durationMs: Long get() = exoPlayer.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
 
+    private var ticking = false
+    private var carMaxWidth = 0
+    private var carMaxHeight = 0
+
     private val tickRunnable = object : Runnable {
         override fun run() {
+            if (!ticking) return
             val pos = positionMs
             val dur = durationMs
             listeners.toList().forEach { it.onPositionTick(pos, dur) }
             mainHandler.postDelayed(this, 500L)
         }
+    }
+
+    private val idlePauseRunnable = Runnable {
+        if (!exoPlayer.isPlaying) {
+            MediaService.stopPlaybackForeground(appContext)
+            BuiltInServerController.onPlaybackPaused(currentTorrentInfo()?.first)
+        }
+    }
+
+    private fun startTicking() {
+        if (ticking) return
+        ticking = true
+        mainHandler.removeCallbacks(tickRunnable)
+        mainHandler.post(tickRunnable)
+    }
+
+    private fun stopTicking() {
+        ticking = false
+        mainHandler.removeCallbacks(tickRunnable)
     }
 
     private val playerListener = object : Player.Listener {
@@ -181,6 +208,11 @@ class CarPlayer(
                     ensureAudioFocus()
                 }
             }
+            if (exoPlayer.isPlaying || (playbackState == Player.STATE_BUFFERING && exoPlayer.playWhenReady)) {
+                startTicking()
+            } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || !exoPlayer.isPlaying) {
+                stopTicking()
+            }
             listeners.toList().forEach { it.onStateChanged(playbackState, exoPlayer.isPlaying) }
             if (playbackState == Player.STATE_ENDED) {
                 listeners.toList().forEach { it.onEnded() }
@@ -188,8 +220,14 @@ class CarPlayer(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying && !hasAudioFocus && MediaService.isForeground) {
-                ensureAudioFocus()
+            if (isPlaying) {
+                mainHandler.removeCallbacks(idlePauseRunnable)
+                startTicking()
+                if (!hasAudioFocus && MediaService.isForeground) {
+                    ensureAudioFocus()
+                }
+            } else if (exoPlayer.playbackState != Player.STATE_BUFFERING || !exoPlayer.playWhenReady) {
+                stopTicking()
             }
             listeners.toList().forEach { it.onStateChanged(exoPlayer.playbackState, isPlaying) }
         }
@@ -213,7 +251,6 @@ class CarPlayer(
     init {
         exoPlayer.addListener(playerListener)
         applyLanguagePreferences()
-        mainHandler.post(tickRunnable)
     }
 
     fun addListener(listener: Listener) {
@@ -242,6 +279,38 @@ class CarPlayer(
         trackSelector.setParameters(builder)
     }
 
+    fun setVideoDecodingEnabled(enabled: Boolean) {
+        trackSelector.setParameters(
+            trackSelector.buildUponParameters()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enabled),
+        )
+        if (!enabled) {
+            exoPlayer.clearVideoSurface()
+        }
+    }
+
+    fun setCarDisplaySize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        carMaxWidth = width
+        carMaxHeight = height
+        applyVideoCap()
+    }
+
+    fun applyVideoCap() {
+        val builder = trackSelector.buildUponParameters()
+            .setExceedVideoConstraintsIfNecessary(true)
+        if (settings.limitCarVideo720p) {
+            val maxW = if (carMaxWidth > 0) minOf(carMaxWidth, 1280) else 1280
+            val maxH = if (carMaxHeight > 0) minOf(carMaxHeight, 720) else 720
+            builder.setMaxVideoSize(maxW, maxH)
+        } else if (carMaxWidth > 0 && carMaxHeight > 0) {
+            builder.setMaxVideoSize(maxOf(carMaxWidth, 1280), maxOf(carMaxHeight, 720))
+        } else {
+            builder.clearVideoSizeConstraints()
+        }
+        trackSelector.setParameters(builder)
+    }
+
     fun play(
         request: PlayRequest,
         externalSubtitles: List<SubtitleItem> = emptyList(),
@@ -265,6 +334,11 @@ class CarPlayer(
         }
         currentPlayable = playable
         applyLanguagePreferences()
+        applyVideoCap()
+        if (playable.needsServer && settings.useBuiltInServer) {
+            stream.infoHash?.takeIf { it.isNotBlank() }?.let { BuiltInServerController.onPlaybackStarted(it) }
+        }
+        mainHandler.removeCallbacks(idlePauseRunnable)
 
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -300,6 +374,7 @@ class CarPlayer(
             exoPlayer.setPlaybackSpeed(playbackSpeed)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
+            startTicking()
             MediaService.startPlaybackForeground(
                 appContext,
                 request.name,
@@ -316,6 +391,8 @@ class CarPlayer(
     }
 
     fun play() {
+        mainHandler.removeCallbacks(idlePauseRunnable)
+        currentTorrentInfo()?.first?.let { BuiltInServerController.onPlaybackStarted(it) }
         currentRequest?.let { req ->
             MediaService.startPlaybackForeground(
                 appContext,
@@ -324,6 +401,7 @@ class CarPlayer(
             )
         }
         exoPlayer.play()
+        startTicking()
         if (MediaService.isForeground) {
             ensureAudioFocus()
         }
@@ -332,10 +410,13 @@ class CarPlayer(
     fun pause() {
         resumeOnFocusGain = false
         exoPlayer.pause()
+        stopTicking()
+        mainHandler.removeCallbacks(idlePauseRunnable)
+        mainHandler.postDelayed(idlePauseRunnable, IDLE_PAUSE_STOP_FGS_MS)
     }
 
     fun toggle() {
-        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+        if (exoPlayer.isPlaying) pause() else play()
     }
 
     fun seekTo(ms: Long) {
@@ -363,11 +444,17 @@ class CarPlayer(
     }
 
     fun stop() {
+        mainHandler.removeCallbacks(idlePauseRunnable)
+        stopTicking()
+        val prevHash = currentTorrentInfo()?.first
         exoPlayer.stop()
         abandonAudioFocus()
         MediaService.stopPlaybackForeground(appContext)
         currentRequest = null
         currentPlayable = null
+        if (prevHash != null && settings.useBuiltInServer) {
+            BuiltInServerController.onPlaybackStopped(prevHash)
+        }
     }
 
     fun audioTracks(): List<TrackChoice> {
@@ -466,15 +553,21 @@ class CarPlayer(
     fun hasSelectedTextTrack(): Boolean = subtitleTracks().any { !it.isOff && it.isSelected }
 
     fun release() {
-        mainHandler.removeCallbacks(tickRunnable)
+        mainHandler.removeCallbacks(idlePauseRunnable)
+        stopTicking()
+        val prevHash = currentTorrentInfo()?.first
         exoPlayer.removeListener(playerListener)
         abandonAudioFocus()
         MediaService.stopPlaybackForeground(appContext)
         exoPlayer.release()
         listeners.clear()
+        if (prevHash != null && settings.useBuiltInServer) {
+            BuiltInServerController.onPlaybackStopped(prevHash)
+        }
     }
 
     companion object {
         private const val TAG = "CarPlayer"
+        private const val IDLE_PAUSE_STOP_FGS_MS = 30_000L
     }
 }

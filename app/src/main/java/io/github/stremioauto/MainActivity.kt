@@ -265,6 +265,16 @@ class MainActivity : Activity() {
         remoteBar.refreshNow()
     }
 
+    override fun onStart() {
+        super.onStart()
+        remoteBar.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        remoteBar.setUiVisible(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         refreshBanners()

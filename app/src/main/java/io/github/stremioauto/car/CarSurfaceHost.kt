@@ -16,12 +16,14 @@ import android.view.View
 import android.widget.FrameLayout
 import io.github.stremioauto.AppGraph
 import io.github.stremioauto.CarLink
+import io.github.stremioauto.MediaService
 import io.github.stremioauto.R
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.Settings
 import io.github.stremioauto.player.CarPlayer
 import io.github.stremioauto.player.Gestures
 import io.github.stremioauto.player.SessionBridge
+import io.github.stremioauto.server.BuiltInServerController
 import io.github.stremioauto.ui.Navigator
 import io.github.stremioauto.ui.UiConfig
 import io.github.stremioauto.ui.UiModeKind
@@ -58,6 +60,28 @@ class CarSurfaceHost(
     private var visibleArea: List<Int>? = null
     private var stableArea: List<Int>? = null
     private var released = false
+    private var detachedRequest: PlayRequest? = null
+    private var backgroundAudioOnly = false
+
+    private val releaseDetachedDisplay = Runnable {
+        if (released || display?.surface != null) return@Runnable
+        if (backgroundAudioOnly && player?.isPlaying == true) {
+            // Keep audio playing without holding a 60Hz FLAG_NEVER_BLANK VirtualDisplay + Presentation
+            teardownPresentationOnly()
+        } else {
+            val activeReq = currentPlayRequest()
+            if (activeReq != null) {
+                val pos = player?.positionMs ?: activeReq.startPositionMs
+                detachedRequest = activeReq.copy(startPositionMs = pos)
+            }
+            val torrentHash = player?.currentTorrentInfo()?.first
+            MediaService.stopPlaybackForeground(appContext)
+            if (torrentHash != null && app.settings.useBuiltInServer) {
+                BuiltInServerController.onPlaybackStopped(torrentHash)
+            }
+            teardownPresentationOnly()
+        }
+    }
 
     // Drag-to-seek state in player (adapted from yt-auto)
     private var dragSeeking = false
@@ -99,6 +123,7 @@ class CarSurfaceHost(
         when (key) {
             Settings.KEY_ASPECT, Settings.KEY_SUBTITLE_SIZE -> ui.post { playerPage?.applyVisualSettings() }
             Settings.KEY_AUDIO_LANG, Settings.KEY_SUBTITLE_LANG -> ui.post { player?.applyLanguagePreferences() }
+            Settings.KEY_LIMIT_CAR_720P -> ui.post { player?.applyVideoCap() }
         }
     }
 
@@ -111,18 +136,35 @@ class CarSurfaceHost(
 
     fun attach(surface: Surface, width: Int, height: Int, dpi: Int) {
         if (released || width <= 0 || height <= 0 || dpi <= 0) return
+        ui.removeCallbacks(releaseDetachedDisplay)
         CarLink.host = this
+        val wasBgAudio = backgroundAudioOnly
+        backgroundAudioOnly = false
+
         val size = listOf(width, height, dpi)
         if (display != null && size == displaySize && presentation != null) {
             display?.surface = surface
+            player?.setCarDisplaySize(width, height)
+            player?.setVideoDecodingEnabled(true)
+            playerPage?.attachPlayerView()
+            if (wasBgAudio && player?.isPlaying == true) {
+                player?.currentRequest?.let { playerPage?.reattachActivePlayback(it) }
+            }
             consumeQueuedPlayback()
             return
         }
 
-        val activeRequest = currentPlayRequest()?.let { req ->
-            val pos = player?.positionMs ?: req.startPositionMs
-            req.copy(startPositionMs = pos)
+        val liveBgRequest = if (player?.isPlaying == true) player?.currentRequest else null
+        val activeRequest = if (liveBgRequest == null) {
+            currentPlayRequest()?.let { req ->
+                val pos = player?.positionMs ?: req.startPositionMs
+                req.copy(startPositionMs = pos)
+            }
+        } else {
+            null
         }
+        val restoredDetached = detachedRequest
+        detachedRequest = null
         teardownPresentationOnly()
 
         val dm = appContext.getSystemService(DisplayManager::class.java)
@@ -143,6 +185,8 @@ class CarSurfaceHost(
             )
             app.settings.registerListener(prefListener)
         }
+        player?.setCarDisplaySize(width, height)
+        player?.setVideoDecodingEnabled(true)
 
         val pres = Presentation(appContext, vd.display, R.style.Theme_StremioAuto_Car)
         val pCtx = pres.context
@@ -182,8 +226,14 @@ class CarSurfaceHost(
         pres.setContentView(root)
         pres.show()
 
-        if (activeRequest != null) {
+        if (liveBgRequest != null) {
+            browseContainer?.visibility = View.GONE
+            pp.view.visibility = View.VISIBLE
+            pp.reattachActivePlayback(liveBgRequest)
+        } else if (activeRequest != null) {
             play(activeRequest)
+        } else if (restoredDetached != null) {
+            play(restoredDetached)
         } else {
             consumeQueuedPlayback()
         }
@@ -206,8 +256,19 @@ class CarSurfaceHost(
     fun detachSurface() {
         display?.surface = null
         playerPage?.saveProgressNow()
-        if (!app.settings.keepPlayingInBackground) {
+        ui.removeCallbacks(releaseDetachedDisplay)
+        if (app.settings.keepPlayingInBackground && isPlaying) {
+            backgroundAudioOnly = true
+            playerPage?.detachPlayerView()
+            player?.setVideoDecodingEnabled(false)
+            ui.postDelayed(releaseDetachedDisplay, DETACH_GRACE_MS)
+        } else {
+            backgroundAudioOnly = false
             player?.pause()
+            if (app.settings.useBuiltInServer) {
+                player?.currentTorrentInfo()?.first?.let { BuiltInServerController.onPlaybackPaused(it) }
+            }
+            ui.postDelayed(releaseDetachedDisplay, DETACH_GRACE_MS)
         }
     }
 
@@ -427,5 +488,6 @@ class CarSurfaceHost(
         private const val DRAG_SEEK_START_PX = 24f
         private const val JITTER_TAP_MAX_PX = 28.0
         private const val JITTER_TAP_SETTLE_MS = 160L
+        private const val DETACH_GRACE_MS = 10_000L
     }
 }

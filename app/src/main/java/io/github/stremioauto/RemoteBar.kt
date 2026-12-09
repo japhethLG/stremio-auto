@@ -35,6 +35,7 @@ class RemoteBar(
     private val handler = Handler(Looper.getMainLooper())
     private var dragging = false
     private var lastCarOpen = CarLink.hasCarPlayer
+    private var uiVisible = false
 
     private val art = ImageView(ctx).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -134,9 +135,10 @@ class RemoteBar(
 
     private val tick = object : Runnable {
         override fun run() {
+            if (!uiVisible) return
             if (CarLink.hasCarPlayer != lastCarOpen) update()
             updateTime()
-            handler.postDelayed(this, 500L)
+            handler.postDelayed(this, 1000L)
         }
     }
 
@@ -169,12 +171,22 @@ class RemoteBar(
 
         controller.registerCallback(callback, handler)
         update()
-        handler.post(tick)
+    }
+
+    fun setUiVisible(visible: Boolean) {
+        if (uiVisible == visible) return
+        uiVisible = visible
+        handler.removeCallbacks(tick)
+        if (visible) {
+            update()
+            handler.post(tick)
+        }
     }
 
     fun refreshNow() = update()
 
     fun release() {
+        uiVisible = false
         handler.removeCallbacks(tick)
         controller.unregisterCallback(callback)
     }

@@ -36,6 +36,9 @@ class TorrentEngine(
     private val maxConnections: Int = 55,
     private val handshakeTimeoutMs: Int = 15_000,
     enableListener: Boolean = true,
+    private val allowSeeding: Boolean = true,
+    private val windowedStreamingProvider: () -> Boolean = { false },
+    private val softSpeedLimitBytesPerSec: Long = 0L,
 ) {
     val infoHashBytes: ByteArray = TorrentMetainfo.fromHex(infoHashHex)
     val peerId: ByteArray = generatePeerId()
@@ -120,6 +123,9 @@ class TorrentEngine(
         peerId = peerId,
         listenPort = listenPort,
         onPeerFound = { addr -> connectPeer(addr) },
+        shouldContinueDiscovery = {
+            !closed.get() && !paused.get() && wires.count { !it.peerChoking } < HEALTHY_PEER_TARGET
+        },
     )
 
     private val wireCallbacks = object : PeerWire.Callbacks {
@@ -214,12 +220,16 @@ class TorrentEngine(
         }
 
         override fun onWireReady(wire: PeerWire) {
-            if (metainfo != null) wire.ensureInterestedAndPump()
+            discovery.markPeerSucceeded(wire.address)
+            if (metainfo != null && !paused.get()) wire.ensureInterestedAndPump()
         }
 
         override fun onWireClosed(wire: PeerWire) {
             wires.remove(wire)
             connectingOrConnected.remove(wire.address)
+            if (wire.downloaded == 0L && !closed.get()) {
+                discovery.markPeerFailed(wire.address)
+            }
         }
     }
 
@@ -265,6 +275,7 @@ class TorrentEngine(
                     callbacks = wireCallbacks,
                     inboundSocket = sock,
                     handshakeTimeoutMs = handshakeTimeoutMs,
+                    allowSeeding = allowSeeding,
                 )
                 wires.add(wire)
                 try {
@@ -307,6 +318,17 @@ class TorrentEngine(
         discovery.start()
     }
 
+    val isPaused: Boolean get() = paused.get()
+
+    fun setPaused(isPaused: Boolean) {
+        val prev = paused.getAndSet(isPaused)
+        if (prev && !isPaused && !closed.get()) {
+            dispatchAsync {
+                for (w in wires) w.ensureInterestedAndPump()
+            }
+        }
+    }
+
     fun connectPeer(address: PeerAddress) {
         if (closed.get() || paused.get()) return
         if (address.port == listenPort && (address.host == "127.0.0.1" || address.host == "localhost")) return
@@ -322,6 +344,7 @@ class TorrentEngine(
             callbacks = wireCallbacks,
             inboundSocket = null,
             handshakeTimeoutMs = handshakeTimeoutMs,
+            allowSeeding = allowSeeding,
         )
         wires.add(wire)
         try {
@@ -353,28 +376,55 @@ class TorrentEngine(
     }
 
     private fun pickNextBlocks(wire: PeerWire, maxCount: Int): List<BlockRequest> {
+        if (closed.get() || paused.get()) return emptyList()
         val meta = metainfo ?: return emptyList()
         val store = pieceStore ?: return emptyList()
         if (store.isComplete()) return emptyList()
+
+        val windowedOnly = windowedStreamingProvider()
+        val activeCursors = cursors.toList()
+        if (windowedOnly && activeCursors.isEmpty()) return emptyList()
+
+        // Optional soft speed cap: only throttle once >= 16 MiB is already verified ahead of playback
+        if (softSpeedLimitBytesPerSec > 0L && activeCursors.isNotEmpty()) {
+            val minCursor = activeCursors.minByOrNull { it.currentPiece }
+            if (minCursor != null) {
+                val aheadPieces = (BUFFER_THROTTLE_MIN_BYTES / meta.pieceLength.coerceAtLeast(1)).coerceAtLeast(4)
+                val checkStart = minCursor.currentPiece.coerceIn(minCursor.fileStartPiece, minCursor.fileEndPiece)
+                val checkEnd = minOf(minCursor.fileEndPiece, checkStart + aheadPieces - 1)
+                val neededAhead = (checkEnd - checkStart + 1).coerceAtLeast(1)
+                if (store.verifiedCountInRange(checkStart, checkEnd) >= neededAhead) {
+                    val totalDown = wires.sumOf { it.downloadSpeed() }
+                    if (totalDown > softSpeedLimitBytesPerSec) return emptyList()
+                }
+            }
+        }
 
         val now = System.currentTimeMillis()
         val out = mutableListOf<BlockRequest>()
 
         synchronized(pieceSchedulerLock) {
-            // Build prioritized piece list: active stream cursors (current + lookahead + first/last), then remaining
+            val windowPieces = if (windowedOnly) {
+                (WINDOW_BYTES / meta.pieceLength.coerceAtLeast(1)).coerceIn(16, 128)
+            } else {
+                32
+            }
+
+            // Build prioritized piece list: active stream cursors (current + lookahead + first/last)
             val priorityPieces = LinkedHashSet<Int>()
-            for (c in cursors) {
+            for (c in activeCursors) {
                 val cur = c.currentPiece.coerceIn(c.fileStartPiece, c.fileEndPiece)
                 priorityPieces.add(cur)
                 priorityPieces.add(c.fileStartPiece)
                 priorityPieces.add(c.fileEndPiece)
-                val aheadEnd = minOf(c.fileEndPiece, cur + 32)
+                val aheadEnd = minOf(c.fileEndPiece, cur + windowPieces)
                 for (p in cur..aheadEnd) priorityPieces.add(p)
             }
-            // Add remaining pieces so small torrents finish completely
-            for (p in 0 until meta.pieceCount) {
-                if (priorityPieces.size >= 64) break
-                if (!store.hasPiece(p)) priorityPieces.add(p)
+
+            // In full-buffer mode, fill remaining missing pieces via a single BitSet.nextClearBit lock
+            if (!windowedOnly && priorityPieces.size < 64) {
+                val extra = store.nextMissingPieces(0, 64 - priorityPieces.size)
+                for (p in extra) priorityPieces.add(p)
             }
 
             // Cap concurrent PieceBuffers in RAM so 4-16 MiB HD/4K pieces cannot cause OOM
@@ -389,7 +439,7 @@ class TorrentEngine(
 
             for (pieceIdx in priorityPieces) {
                 if (out.size >= maxCount) break
-                if (store.hasPiece(pieceIdx) || !wire.hasPiece(pieceIdx)) continue
+                if (!wire.hasPiece(pieceIdx) || store.hasPiece(pieceIdx)) continue
                 val existing = inProgressPieces[pieceIdx]
                 if (existing == null && inProgressPieces.size >= maxBuffers) continue
                 val buf = existing ?: inProgressPieces.computeIfAbsent(pieceIdx) {
@@ -556,6 +606,9 @@ class TorrentEngine(
     companion object {
         private const val MAX_METADATA_BYTES = 16 * 1024 * 1024
         private const val MAX_IN_PROGRESS_BYTES = 32 * 1024 * 1024
+        private const val WINDOW_BYTES = 48 * 1024 * 1024
+        private const val BUFFER_THROTTLE_MIN_BYTES = 16 * 1024 * 1024
+        private const val HEALTHY_PEER_TARGET = 8
         private val rng = SecureRandom()
         fun generatePeerId(): ByteArray {
             val prefix = "-SA0100-".toByteArray(Charsets.US_ASCII)

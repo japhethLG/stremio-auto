@@ -70,6 +70,10 @@ class StremioServer(
     private val enableDhtFallback: Boolean = true,
     private val proxyAllowInsecureTls: Boolean = false,
     private val allowLocalFileCreate: Boolean = false,
+    private val defaultMaxConnections: Int = 55,
+    private val allowSeeding: Boolean = true,
+    private val windowedStreamingProvider: () -> Boolean = { false },
+    private val softSpeedLimitBytesPerSec: Long = 0L,
 ) : Closeable {
 
     private val httpClient: OkHttpClient = http ?: OkHttpClient.Builder()
@@ -114,7 +118,7 @@ class StremioServer(
         put("appPath", JsonPrimitive(cacheRoot.absolutePath))
         put("cacheRoot", JsonPrimitive(cacheRoot.absolutePath))
         put("cacheSize", JsonPrimitive(2_147_483_648L)) // 2 GiB
-        put("btMaxConnections", JsonPrimitive(55))
+        put("btMaxConnections", JsonPrimitive(defaultMaxConnections))
         put("btHandshakeTimeout", JsonPrimitive(20_000))
         put("btRequestTimeout", JsonPrimitive(4_000))
         put("btDownloadSpeedSoftLimit", JsonPrimitive(2_621_440))
@@ -229,6 +233,9 @@ class StremioServer(
             maxConnections = maxConn,
             handshakeTimeoutMs = hsTimeout,
             enableListener = true,
+            allowSeeding = allowSeeding,
+            windowedStreamingProvider = windowedStreamingProvider,
+            softSpeedLimitBytesPerSec = softSpeedLimitBytesPerSec,
         )
         val prev = engines.putIfAbsent(infoHashLower, created)
         val eng = if (prev != null) {
@@ -255,11 +262,27 @@ class StremioServer(
         return eng
     }
 
-    private fun removeEngine(infoHash: String) {
+    fun activeEngineCount(): Int = engines.size
+
+    fun activeInfoHashes(): Set<String> = engines.keys.toSet()
+
+    fun pauseEngine(infoHash: String) {
+        engines[infoHash.lowercase()]?.setPaused(true)
+    }
+
+    fun resumeEngine(infoHash: String) {
+        engines[infoHash.lowercase()]?.setPaused(false)
+    }
+
+    fun pauseAllEngines() {
+        for (eng in engines.values) eng.setPaused(true)
+    }
+
+    fun removeEngine(infoHash: String) {
         engines.remove(infoHash.lowercase())?.destroy(deleteCache = true)
     }
 
-    private fun removeAllEngines() {
+    fun removeAllEngines() {
         val keys = engines.keys.toList()
         for (k in keys) removeEngine(k)
     }
@@ -766,6 +789,7 @@ class StremioServer(
         val fileMustInclude = req.queryAll("f").filter { it.isNotBlank() }
 
         val eng = getOrCreateEngine(ih, initialMetainfo = null, sources = trackers)
+        eng.setPaused(false)
         val meta = runCatching { eng.awaitMetadata(timeoutMs = 25_000L) }.getOrNull()
         if (meta == null) {
             writeResponse(out, 500, "Internal Server Error", dlna, ByteArray(0))

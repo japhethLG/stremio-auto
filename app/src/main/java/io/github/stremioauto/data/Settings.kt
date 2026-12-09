@@ -82,6 +82,14 @@ class Settings(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(KEY_KEEP_BACKGROUND, false)
         set(value) { prefs.edit().putBoolean(KEY_KEEP_BACKGROUND, value).apply() }
 
+    var torrentWindowedStreaming: Boolean
+        get() = prefs.getBoolean(KEY_TORRENT_WINDOWED, false)
+        set(value) { prefs.edit().putBoolean(KEY_TORRENT_WINDOWED, value).apply() }
+
+    var limitCarVideo720p: Boolean
+        get() = prefs.getBoolean(KEY_LIMIT_CAR_720P, false)
+        set(value) { prefs.edit().putBoolean(KEY_LIMIT_CAR_720P, value).apply() }
+
     var installIgnoredAt: Long
         get() = prefs.getLong(KEY_INSTALL_IGNORED_AT, 0L)
         set(value) { prefs.edit().putLong(KEY_INSTALL_IGNORED_AT, value).apply() }
@@ -180,6 +188,8 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_AUTOPLAY_NEXT = "autoplay_next"
         const val KEY_RESUME_RECONNECT = "resume_on_reconnect"
         const val KEY_KEEP_BACKGROUND = "keep_playing_in_background"
+        const val KEY_TORRENT_WINDOWED = "torrent_windowed_streaming"
+        const val KEY_LIMIT_CAR_720P = "limit_car_video_720p"
         const val KEY_INSTALL_IGNORED_AT = "install_ignored_at"
         const val KEY_TORRENT_WARNED = "torrent_server_warned"
         const val KEY_CUSTOM_ADDONS = "custom_addons"
