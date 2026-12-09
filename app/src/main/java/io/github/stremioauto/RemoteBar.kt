@@ -1,0 +1,237 @@
+package io.github.stremioauto
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import io.github.stremioauto.player.Gestures
+import io.github.stremioauto.ui.UiColors
+import io.github.stremioauto.ui.dp
+
+/**
+ * Phone remote control bar bound to the shared MediaSession (adapted from yt-auto, MIT).
+ */
+class RemoteBar(
+    ctx: Context,
+    private val controller: MediaController,
+) : LinearLayout(ctx) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var dragging = false
+    private var lastCarOpen = CarLink.hasCarPlayer
+
+    private val art = ImageView(ctx).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+    }
+    private val title = TextView(ctx).apply {
+        tag = "remote:title"
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        setTypeface(null, Typeface.BOLD)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val subtitle = TextView(ctx).apply {
+        tag = "remote:status"
+        setTextColor(UiColors.TEXT_SECONDARY)
+        textSize = 12.5f
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private val playPause = button(R.drawable.ic_play_arrow, R.string.play, "remote:playpause") {
+        if (controller.playbackState?.state == PlaybackState.STATE_PLAYING) {
+            controller.transportControls.pause()
+        } else {
+            controller.transportControls.play()
+        }
+    }
+    private val nextBtn = button(R.drawable.ic_skip_next, R.string.next, "remote:next") {
+        controller.transportControls.skipToNext()
+    }
+    private val rewindBtn = button(R.drawable.ic_replay_10, R.string.rewind_10, "remote:rewind") {
+        controller.transportControls.sendCustomAction(CarLink.ACTION_REWIND, null)
+    }
+    private val forwardBtn = button(R.drawable.ic_forward_10, R.string.forward_10, "remote:forward") {
+        controller.transportControls.sendCustomAction(CarLink.ACTION_FORWARD, null)
+    }
+
+    private val controlsRow = LinearLayout(ctx).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(playPause)
+        addView(nextBtn)
+    }
+
+    private val posTv = TextView(ctx).apply {
+        setTextColor(Color.WHITE)
+        textSize = 12f
+        text = "0:00"
+    }
+    private val durTv = TextView(ctx).apply {
+        setTextColor(UiColors.TEXT_SECONDARY)
+        textSize = 12f
+        text = "0:00"
+    }
+    private val seek = SeekBar(ctx).apply {
+        tag = "remote:seek"
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b: SeekBar, p: Int, fromUser: Boolean) {
+                if (fromUser) posTv.text = Gestures.clock(p.toLong())
+            }
+            override fun onStartTrackingTouch(b: SeekBar) { dragging = true }
+            override fun onStopTrackingTouch(b: SeekBar) {
+                dragging = false
+                controller.transportControls.seekTo(b.progress * 1000L)
+            }
+        })
+    }
+
+    private val timeRow = LinearLayout(ctx).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(rewindBtn)
+        addView(posTv)
+        addView(seek, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(durTv)
+        addView(forwardBtn)
+    }
+
+    private val callback = object : MediaController.Callback() {
+        override fun onMetadataChanged(metadata: MediaMetadata?) = update()
+        override fun onPlaybackStateChanged(state: PlaybackState?) = update()
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (CarLink.hasCarPlayer != lastCarOpen) update()
+            updateTime()
+            handler.postDelayed(this, 500L)
+        }
+    }
+
+    init {
+        tag = "phone:remote_bar"
+        orientation = VERTICAL
+        setBackgroundColor(UiColors.SURFACE)
+        setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(8), ctx.dp(6))
+
+        val topRow = LinearLayout(ctx).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(art, LayoutParams(ctx.dp(44), ctx.dp(62)))
+            addView(LinearLayout(ctx).apply {
+                orientation = VERTICAL
+                setPadding(ctx.dp(10), 0, ctx.dp(6), 0)
+                addView(title)
+                addView(subtitle)
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(controlsRow)
+        }
+        addView(topRow)
+        addView(timeRow)
+
+        controller.registerCallback(callback, handler)
+        update()
+        handler.post(tick)
+    }
+
+    fun refreshNow() = update()
+
+    fun release() {
+        handler.removeCallbacks(tick)
+        controller.unregisterCallback(callback)
+    }
+
+    private fun button(iconRes: Int, labelRes: Int, tagName: String, onClick: () -> Unit): ImageButton =
+        ImageButton(context).apply {
+            tag = tagName
+            setImageResource(iconRes)
+            contentDescription = context.getString(labelRes)
+            setBackgroundColor(Color.TRANSPARENT)
+            imageTintList = ColorStateList.valueOf(Color.WHITE)
+            minimumWidth = context.dp(48)
+            minimumHeight = context.dp(48)
+            setOnClickListener { onClick() }
+        }
+
+    private fun update() {
+        val m = controller.metadata
+        val s = controller.playbackState
+        val pending = s?.state == PlaybackState.STATE_ERROR
+        lastCarOpen = CarLink.hasCarPlayer
+
+        if (!pending && !lastCarOpen && m == null) {
+            visibility = View.GONE
+            return
+        }
+        visibility = View.VISIBLE
+
+        if (pending) {
+            title.text = s?.errorMessage ?: context.getString(R.string.open_car_to_play)
+            title.maxLines = 2
+            subtitle.text = CarLink.pending?.name.orEmpty()
+            art.visibility = View.GONE
+            controlsRow.visibility = View.GONE
+            timeRow.visibility = View.GONE
+            return
+        }
+
+        title.maxLines = 1
+        title.text = m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: context.getString(R.string.app_name)
+        subtitle.text = if (lastCarOpen) {
+            m?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+        } else {
+            context.getString(R.string.open_car_to_control)
+        }
+        val bmp = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        art.setImageBitmap(bmp)
+        art.visibility = if (bmp != null) View.VISIBLE else View.GONE
+        controlsRow.visibility = View.VISIBLE
+        timeRow.visibility = View.VISIBLE
+
+        val isPlaying = s?.state == PlaybackState.STATE_PLAYING
+        playPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        playPause.contentDescription = context.getString(if (isPlaying) R.string.pause else R.string.play)
+
+        val dSec = ((m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L) / 1000L).coerceAtLeast(0L)
+        seek.max = dSec.toInt()
+        seek.isEnabled = dSec > 0 && lastCarOpen
+        playPause.isEnabled = lastCarOpen
+        nextBtn.isEnabled = lastCarOpen
+        rewindBtn.isEnabled = lastCarOpen
+        forwardBtn.isEnabled = lastCarOpen
+        controlsRow.alpha = if (lastCarOpen) 1f else 0.45f
+        durTv.text = Gestures.clock(dSec)
+        updateTime()
+    }
+
+    private fun updateTime() {
+        val s = controller.playbackState ?: return
+        if (dragging || s.position < 0) return
+        val elapsed = if (s.state == PlaybackState.STATE_PLAYING) {
+            SystemClock.elapsedRealtime() - s.lastPositionUpdateTime
+        } else {
+            0L
+        }
+        val max = seek.max.toLong()
+        val sec = ((s.position + (elapsed * s.playbackSpeed).toLong()) / 1000L).let {
+            if (max > 0) it.coerceIn(0L, max) else it.coerceAtLeast(0L)
+        }
+        seek.progress = sec.toInt()
+        posTv.text = Gestures.clock(sec)
+    }
+}
