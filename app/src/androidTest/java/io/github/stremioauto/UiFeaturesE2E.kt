@@ -47,6 +47,41 @@ class UiFeaturesE2E {
             E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
         }
 
+        // 1b. Year filter + Year+Genre filter on Popular Movies
+        E2E.waitUntil(desc = "year filter chips visible on board") {
+            E2E.findByTag(h.host.rootView, "year:2025") != null
+        }
+        h.clickTag("year:2025")
+        E2E.waitUntil(desc = "2025 year filter shows 2025 Movie 1") {
+            E2E.findByTag(h.host.rootView, "poster:tt5202501") != null &&
+                E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") == null
+        }
+        h.clickTag("genre:Sci-Fi")
+        E2E.waitUntil(desc = "2025 + Sci-Fi filter shows even 2025 movie and hides odd") {
+            E2E.findByTag(h.host.rootView, "poster:tt5202502") != null &&
+                E2E.findByTag(h.host.rootView, "poster:tt5202501") == null
+        }
+
+        // 1c. Per-year New catalog ("New by Year · Movie"): defaults to newest year (2026) with no All years
+        h.clickTag("chip:fake.addon.a:movie:year")
+        E2E.waitUntil(desc = "New by Year catalog loads 2026 movies without All years chip") {
+            E2E.findByTag(h.host.rootView, "year:All") == null &&
+                E2E.findByTag(h.host.rootView, "poster:tt5202601") != null
+        }
+        h.clickTag("year:2024")
+        h.clickTag("genre:Sci-Fi")
+        E2E.waitUntil(desc = "New by Year 2024 + Sci-Fi shows 2024 Sci-Fi movie") {
+            E2E.findByTag(h.host.rootView, "poster:tt5202402") != null &&
+                E2E.findByTag(h.host.rootView, "poster:tt5202401") == null
+        }
+        h.shot("car-year-catalog")
+
+        // Return to Popular Movies for Detail/Streams/Library flow
+        h.clickTag("chip:fake.addon.a:movie:top")
+        E2E.waitUntil(desc = "back on Popular Movies") {
+            E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
+        }
+
         // 2. DetailPage: toggle Library & Mark Watched
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
         E2E.waitUntil(desc = "detail library and watched buttons ready") {
@@ -65,7 +100,8 @@ class UiFeaturesE2E {
         // 3. StreamsPage: filter by Addon B pill, then restore All
         h.clickTag("detail:watch")
         E2E.waitUntil(desc = "streams addon filter pills visible") {
-            E2E.findByTag(h.host.rootView, "streams_filter:fake.addon.b") != null &&
+            val pillB = E2E.findByTag(h.host.rootView, "streams_filter:fake.addon.b")
+            pillB != null && pillB.width > 0 &&
                 E2E.findByTag(h.host.rootView, "addon_header:fake.addon.a") != null
         }
         h.clickTag("streams_filter:fake.addon.b")
@@ -108,15 +144,31 @@ class UiFeaturesE2E {
             scenario.onActivity { act ->
                 E2E.findByTag(act.window.decorView, "nav:discover")!!.performClick()
             }
-            E2E.waitUntil(desc = "Discover tab shows genre filter chips", onMain = false) {
+            E2E.waitUntil(desc = "Discover tab shows genre and year filter chips", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
                     ok = E2E.findByTag(act.window.decorView, "genre:Action") != null &&
+                        E2E.findByTag(act.window.decorView, "year:2025") != null &&
                         E2E.findByTag(act.window.decorView, "poster:${FakeStremio.MOVIE_ID}") != null
                 }
                 ok
             }
             E2E.phoneShot("phone-discover")
+
+            // 1b. Combine Year + Genre on Phone Discover
+            scenario.onActivity { act ->
+                E2E.findByTag(act.window.decorView, "year:2025")!!.performClick()
+                E2E.findByTag(act.window.decorView, "genre:Sci-Fi")!!.performClick()
+            }
+            E2E.waitUntil(desc = "Phone Discover shows 2025 Sci-Fi movies", onMain = false) {
+                var ok = false
+                scenario.onActivity { act ->
+                    ok = E2E.findByTag(act.window.decorView, "poster:tt5202502") != null &&
+                        E2E.findByTag(act.window.decorView, "poster:tt5202501") == null
+                }
+                ok
+            }
+            E2E.phoneShot("phone-discover-year-genre")
 
             // 2. Switch to Library tab
             scenario.onActivity { act ->

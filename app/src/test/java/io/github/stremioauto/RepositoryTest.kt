@@ -50,7 +50,13 @@ class RepositoryTest {
                     path == "/api/addonCollectionGet" -> MockResponse().setBody(
                         """
                         {"result":{"addons":[
-                          {"transportUrl":"$base/fast/manifest.json","manifest":{"id":"fast","name":"Fast","types":["movie"],"resources":["catalog","meta","stream"],"catalogs":[{"type":"movie","id":"top","name":"Top","extra":[{"name":"genre","options":["Action","Sci-Fi"]}]}]}},
+                          {"transportUrl":"$base/fast/manifest.json","manifest":{"id":"fast","name":"Fast","types":["movie"],"resources":["catalog","meta","stream"],"catalogs":[
+                            {"type":"movie","id":"top","name":"Top","extra":[{"name":"genre","options":["Action","Sci-Fi"]},{"name":"skip"}]},
+                            {"type":"movie","id":"year","name":"New","extra":[{"name":"genre","options":["2026","2025","2024"],"isRequired":true},{"name":"skip"}],"extraRequired":["genre"]}
+                          ]}},
+                          {"transportUrl":"$base/custom/manifest.json","manifest":{"id":"custom","name":"Custom","types":["movie"],"resources":["catalog"],"catalogs":[
+                            {"type":"movie","id":"picks","name":"Picks","extra":[{"name":"genre","options":["Action","Sci-Fi"]},{"name":"skip"}]}
+                          ]}},
                           {"transportUrl":"$base/slow/manifest.json","manifest":{"id":"slow","name":"Slow","types":["movie"],"resources":["stream"],"catalogs":[]}},
                           {"transportUrl":"$base/broken/manifest.json","manifest":{"id":"broken","name":"Broken","types":["movie"],"resources":["stream"],"catalogs":[]}}
                         ]}}
@@ -62,8 +68,27 @@ class RepositoryTest {
                         MockResponse().setBody("""{"result":{"success":true}}""")
                     }
                     path == "/fast/catalog/movie/top/genre=Sci-Fi.json" -> MockResponse().setBody(
-                        """{"metas":[{"id":"tt_scifi","type":"movie","name":"Sci-Fi Hit","imdbRating":"8.9"}]}""",
+                        """{"metas":[{"id":"tt_scifi","type":"movie","name":"Sci-Fi Hit","imdbRating":"8.9","releaseInfo":"2026","genres":["Sci-Fi"]}]}""",
                     )
+                    path == "/fast/catalog/movie/year/genre=2025.json" -> MockResponse().setBody(
+                        """{"metas":[
+                            {"id":"tt_2025_a","type":"movie","name":"Action 2025","releaseInfo":"2025","genres":["Action"]},
+                            {"id":"tt_2025_s1","type":"movie","name":"Sci-Fi 2025 #1","releaseInfo":"2025","genres":["Sci-Fi"]}
+                        ]}""",
+                    )
+                    path == "/fast/catalog/movie/year/genre=2025&skip=2.json" -> MockResponse().setBody(
+                        """{"metas":[
+                            {"id":"tt_2025_s2","type":"movie","name":"Sci-Fi 2025 #2","releaseInfo":"2025","genres":["Sci-Fi"]}
+                        ]}""",
+                    )
+                    path == "/fast/catalog/movie/year/genre=2025&skip=3.json" -> MockResponse().setBody("""{"metas":[]}""")
+                    path == "/custom/catalog/movie/picks/genre=Sci-Fi.json" -> MockResponse().setBody(
+                        """{"metas":[
+                            {"id":"tt_c1","type":"movie","name":"Custom 2026","releaseInfo":"2026","genres":["Sci-Fi"]},
+                            {"id":"tt_c2","type":"movie","name":"Custom 2024","releaseInfo":"2024","genres":["Sci-Fi"]}
+                        ]}""",
+                    )
+                    path == "/custom/catalog/movie/picks/genre=Sci-Fi&skip=2.json" -> MockResponse().setBody("""{"metas":[]}""")
                     path == "/fast/stream/movie/tt1.json" -> MockResponse().setBody(
                         """{"streams":[{"url":"$base/v.mp4","name":"Fast 1080p"}]}""",
                     )
@@ -92,7 +117,7 @@ class RepositoryTest {
     @Test
     fun loadsDefaultAddonsAndStreamsWhenOneAddonTimesOutOrFails() = runBlocking {
         val addons = repo.addons()
-        assertEquals(3, addons.size)
+        assertEquals(4, addons.size)
         val groups = repo.streams("movie", "tt1")
         assertEquals(1, groups.size)
         assertEquals("Fast", groups[0].addon.manifest.name)
@@ -134,6 +159,34 @@ class RepositoryTest {
         assertFalse(repo.toggleLibrary(meta))
         assertFalse(repo.isInLibrary(meta.id))
         assertTrue(datastorePutBodies.any { "\"tt_scifi\"" in it && "\"removed\":true" in it })
+    }
+
+    @Test
+    fun filteredCatalogPageHandlesYearCatalogYearPlusGenreAutoPagingAndClientFallback() = runBlocking {
+        val cats = AddonClient.boardCatalogs(repo.addons())
+        val topCat = cats.first { it.key == "fast:movie:top" }
+        val yearCat = cats.first { it.key == "fast:movie:year" }
+        val customCat = cats.first { it.key == "custom:movie:picks" }
+
+        // 1. Per-year catalog: year only returns first raw page
+        val yearOnly = repo.filteredCatalogPage(yearCat, genre = null, year = "2025", rawSkip = 0)
+        assertEquals(listOf("tt_2025_a", "tt_2025_s1"), yearOnly.items.map { it.id })
+        assertEquals(2, yearOnly.nextRawSkip)
+
+        // 2. Per-year catalog: Year + Genre auto-pages across raw skips to gather Sci-Fi matches
+        val yearPlusGenre = repo.filteredCatalogPage(yearCat, genre = "Sci-Fi", year = "2025", rawSkip = 0, targetCount = 5)
+        assertEquals(listOf("tt_2025_s1", "tt_2025_s2"), yearPlusGenre.items.map { it.id })
+        assertEquals(3, yearPlusGenre.nextRawSkip)
+        assertFalse(yearPlusGenre.hasMore)
+
+        // 3. Standard catalog with sibling year catalog delegates Year + Genre cleanly
+        val topYearGenre = repo.filteredCatalogPage(topCat, genre = "Sci-Fi", year = "2025", rawSkip = 0, targetCount = 5)
+        assertEquals(listOf("tt_2025_s1", "tt_2025_s2"), topYearGenre.items.map { it.id })
+
+        // 4. Custom addon without sibling year catalog filters client-side by year
+        val customYearGenre = repo.filteredCatalogPage(customCat, genre = "Sci-Fi", year = "2024", rawSkip = 0, targetCount = 5)
+        assertEquals(listOf("tt_c2"), customYearGenre.items.map { it.id })
+        assertFalse(customYearGenre.hasMore)
     }
 }
 

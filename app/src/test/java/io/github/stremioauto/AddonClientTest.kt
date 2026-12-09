@@ -91,4 +91,37 @@ class AddonClientTest {
             search.map { it.key },
         )
     }
+
+    @Test
+    fun includesRequiredGenreYearCatalogsAndResolvesYearAndGenreHelpers() {
+        val cinemeta = addon(
+            """
+            {
+              "id": "com.linvo.cinemeta",
+              "name": "Cinemeta",
+              "catalogs": [
+                {"type": "movie", "id": "top", "name": "Popular", "extra": [{"name": "genre", "options": ["Action", "Sci-Fi", "Drama"]}, {"name": "skip"}]},
+                {"type": "movie", "id": "year", "name": "New", "extra": [{"name": "genre", "options": ["2026", "2025", "2024"], "isRequired": true}, {"name": "skip"}], "extraRequired": ["genre"]},
+                {"type": "series", "id": "year", "name": "New", "extra": [{"name": "genre", "options": ["2026", "2025"], "isRequired": true}], "extraRequired": ["genre"]},
+                {"type": "series", "id": "last-videos", "name": "Last videos", "extra": [{"name": "lastVideosIds", "isRequired": true}]}
+              ]
+            }
+            """.trimIndent(),
+        )
+        val board = AddonClient.boardCatalogs(listOf(cinemeta))
+        assertEquals(
+            listOf("com.linvo.cinemeta:movie:top", "com.linvo.cinemeta:movie:year", "com.linvo.cinemeta:series:year"),
+            board.map { it.key },
+        )
+        assertEquals("New by Year · Movie", board[1].label)
+        assertEquals("New by Year · Series", board[2].label)
+        assertTrue(board[1].catalog.isYearCatalog())
+        assertFalse(board[0].catalog.isYearCatalog())
+        assertEquals(listOf("2026", "2025", "2024"), board[1].catalog.yearOptions())
+        assertTrue(board[1].catalog.pureGenreOptions().isEmpty())
+
+        val yearRef = AddonClient.sameAddonYearCatalog(listOf(cinemeta), "com.linvo.cinemeta", "movie")
+        assertEquals("com.linvo.cinemeta:movie:year", yearRef?.key)
+        assertEquals(listOf("Action", "Sci-Fi", "Drama"), AddonClient.genreOptionsForType(listOf(cinemeta), "com.linvo.cinemeta", "movie"))
+    }
 }

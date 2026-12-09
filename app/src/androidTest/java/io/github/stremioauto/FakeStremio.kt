@@ -338,6 +338,48 @@ class FakeStremio : Closeable {
                     }
                 }
             }
+            addJsonObject {
+                put("type", "movie")
+                put("id", "year")
+                put("name", "New")
+                putJsonArray("extraRequired") { add("genre") }
+                putJsonArray("extra") {
+                    addJsonObject {
+                        put("name", "genre")
+                        put("isRequired", true)
+                        putJsonArray("options") {
+                            add("2026")
+                            add("2025")
+                            add("2024")
+                        }
+                    }
+                    addJsonObject {
+                        put("name", "skip")
+                        put("isRequired", false)
+                    }
+                }
+            }
+            addJsonObject {
+                put("type", "series")
+                put("id", "year")
+                put("name", "New")
+                putJsonArray("extraRequired") { add("genre") }
+                putJsonArray("extra") {
+                    addJsonObject {
+                        put("name", "genre")
+                        put("isRequired", true)
+                        putJsonArray("options") {
+                            add("2026")
+                            add("2025")
+                            add("2024")
+                        }
+                    }
+                    addJsonObject {
+                        put("name", "skip")
+                        put("isRequired", false)
+                    }
+                }
+            }
         }
     }
 
@@ -413,6 +455,10 @@ class FakeStremio : Closeable {
         val allItems: List<JsonObject> = when {
             addon == "a" && type == "movie" && catalogId == "top" -> (1..30).map { n ->
                 val id = "tt10000" + n.toString().padStart(2, '0')
+                val genres = buildList {
+                    add(if (n % 2 == 1) "Action" else "Sci-Fi")
+                    if (n <= 5) add("Drama")
+                }
                 metaPreviewJson(
                     id = id,
                     type = "movie",
@@ -420,6 +466,7 @@ class FakeStremio : Closeable {
                     poster = "$baseUrl/img/$n.png",
                     releaseInfo = "2026",
                     imdbRating = "8.5",
+                    genres = genres,
                 )
             }
             addon == "a" && type == "series" && catalogId == "top" -> (1..5).map { n ->
@@ -432,7 +479,43 @@ class FakeStremio : Closeable {
                     poster = "$baseUrl/img/${199 + n}.png",
                     releaseInfo = "2026",
                     imdbRating = "8.8",
+                    genres = listOf("Drama", "Mystery"),
                 )
+            }
+            addon == "a" && type == "movie" && catalogId == "year" -> {
+                val yr = genre ?: "2026"
+                (1..10).map { n ->
+                    val id = "tt5${yr}" + n.toString().padStart(2, '0')
+                    val genres = buildList {
+                        add(if (n % 2 == 1) "Action" else "Sci-Fi")
+                        if (n <= 4) add("Drama")
+                    }
+                    metaPreviewJson(
+                        id = id,
+                        type = "movie",
+                        name = "$yr Movie $n",
+                        poster = "$baseUrl/img/${(yr.toIntOrNull() ?: 2026) % 10 * 10 + n}.png",
+                        releaseInfo = yr,
+                        imdbRating = "8.4",
+                        genres = genres,
+                    )
+                }
+            }
+            addon == "a" && type == "series" && catalogId == "year" -> {
+                val yr = genre ?: "2026"
+                (1..6).map { n ->
+                    val id = "tt6${yr}" + n.toString().padStart(2, '0')
+                    val genres = listOf(if (n % 2 == 0) "Sci-Fi" else "Drama")
+                    metaPreviewJson(
+                        id = id,
+                        type = "series",
+                        name = "$yr Series $n",
+                        poster = "$baseUrl/img/${200 + n}.png",
+                        releaseInfo = yr,
+                        imdbRating = "8.6",
+                        genres = genres,
+                    )
+                }
             }
             addon == "c" && type == "movie" && catalogId == "vip" -> (1..3).map { n ->
                 metaPreviewJson(
@@ -492,6 +575,7 @@ class FakeStremio : Closeable {
         poster: String,
         releaseInfo: String,
         imdbRating: String,
+        genres: List<String> = emptyList(),
     ): JsonObject = buildJsonObject {
         put("id", id)
         put("type", type)
@@ -499,6 +583,11 @@ class FakeStremio : Closeable {
         put("poster", poster)
         put("releaseInfo", releaseInfo)
         put("imdbRating", imdbRating)
+        if (genres.isNotEmpty()) {
+            putJsonArray("genres") {
+                genres.forEach { add(it) }
+            }
+        }
     }
 
     // ---- Meta ----

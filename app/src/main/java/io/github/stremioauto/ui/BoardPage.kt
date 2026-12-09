@@ -8,6 +8,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -18,6 +19,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.stremioauto.R
 import io.github.stremioauto.data.AddonClient
+import io.github.stremioauto.data.AddonDescriptor
 import io.github.stremioauto.data.CatalogRef
 import io.github.stremioauto.data.ContinueWatchingEntry
 import io.github.stremioauto.data.MetaPreview
@@ -80,13 +82,17 @@ class BoardPage(
     var mode: BoardMode = initialMode
         private set
 
+    private var loadedAddons: List<AddonDescriptor> = emptyList()
     private var chips: List<BoardChip> = emptyList()
     private var selectedKey: String? = null
     private var subFilters: List<SubFilter> = emptyList()
     private var selectedSubFilter: String = "All"
+    private var yearFilters: List<SubFilter> = emptyList()
+    private var selectedYearFilter: String = "All"
     private var cards: MutableList<BoardCardItem> = mutableListOf()
     private var loadingPage = false
     private var hasMore = false
+    private var nextRawSkip = 0
     private var loadJob: Job? = null
     private var pageJob: Job? = null
     private var loadedOnce = false
@@ -96,7 +102,7 @@ class BoardPage(
         contentDescription = "Catalog tabs"
         layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
         clipToPadding = false
-        setPadding(ctx.dp(12), ctx.dp(7), ctx.dp(12), ctx.dp(7))
+        setPadding(ctx.dp(12), ctx.dp(7), ctx.dp(12), ctx.dp(6))
     }
 
     private val subFiltersView = RecyclerView(ctx).apply {
@@ -104,7 +110,16 @@ class BoardPage(
         contentDescription = "Genre and type filters"
         layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
         clipToPadding = false
-        setPadding(ctx.dp(12), ctx.dp(0), ctx.dp(12), ctx.dp(8))
+        setPadding(ctx.dp(12), ctx.dp(0), ctx.dp(12), ctx.dp(6))
+        visibility = View.GONE
+    }
+
+    private val yearFiltersView = RecyclerView(ctx).apply {
+        tag = "board:yearfilters"
+        contentDescription = "Year filters"
+        layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
+        clipToPadding = false
+        setPadding(ctx.dp(12), ctx.dp(0), ctx.dp(12), ctx.dp(if (config.isCar) 6 else 7))
         visibility = View.GONE
     }
 
@@ -113,6 +128,7 @@ class BoardPage(
         setBackgroundColor(0xB80F0D1D.toInt())
         addView(chipsView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(subFiltersView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(yearFiltersView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(View(ctx).apply { setBackgroundColor(UiColors.BORDER_SUBTLE) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(1)))
     }
 
@@ -172,11 +188,13 @@ class BoardPage(
 
     private val chipAdapter = ChipAdapter()
     private val subFilterAdapter = SubFilterAdapter()
+    private val yearFilterAdapter = YearFilterAdapter()
     private val cardAdapter = CardAdapter()
 
     init {
         chipsView.adapter = chipAdapter
         subFiltersView.adapter = subFilterAdapter
+        yearFiltersView.adapter = yearFilterAdapter
         gridView.adapter = cardAdapter
     }
 
@@ -187,6 +205,7 @@ class BoardPage(
         }
         mode = newMode
         selectedSubFilter = "All"
+        selectedYearFilter = "All"
         refresh(preserveSelection = false, reloadCatalogIfSame = true)
     }
 
@@ -200,6 +219,7 @@ class BoardPage(
             if (!loadedOnce) showLoading()
             try {
                 val addons = repo.addons()
+                loadedAddons = addons
                 val cw = repo.continueWatching()
                 val hasLib = repo.hasLibraryItems()
 
@@ -222,7 +242,10 @@ class BoardPage(
                     else -> newChips.firstOrNull()?.key
                 }
                 val switchedChip = targetKey != prevKey
-                if (switchedChip) selectedSubFilter = "All"
+                if (switchedChip) {
+                    selectedSubFilter = "All"
+                    selectedYearFilter = "All"
+                }
                 selectedKey = targetKey
                 chipAdapter.notifyDataSetChanged()
 
@@ -252,6 +275,7 @@ class BoardPage(
         val target = chips.firstOrNull { it.key == key } ?: return
         selectedKey = target.key
         selectedSubFilter = "All"
+        selectedYearFilter = "All"
         chipAdapter.notifyDataSetChanged()
         updateSubFiltersFor(target)
         loadChipContent(target)
@@ -260,7 +284,11 @@ class BoardPage(
     private fun updateSubFiltersFor(chip: BoardChip?) {
         val next = when (chip) {
             is BoardChip.Catalog -> {
-                val genres = chip.ref.catalog.genreOptions()
+                val genres = if (chip.ref.catalog.isYearCatalog()) {
+                    AddonClient.genreOptionsForType(loadedAddons, chip.ref.addon.manifest.id, chip.ref.catalog.type)
+                } else {
+                    chip.ref.catalog.pureGenreOptions()
+                }
                 if (genres.isEmpty()) emptyList()
                 else listOf(SubFilter("genre:All", "All", "All")) + genres.map { g ->
                     SubFilter("genre:$g", g, g)
@@ -279,15 +307,44 @@ class BoardPage(
         }
         subFilterAdapter.notifyDataSetChanged()
         subFiltersView.visibility = if (next.isEmpty()) View.GONE else View.VISIBLE
+
+        val nextYears = when (chip) {
+            is BoardChip.Catalog -> {
+                val rawYears = chip.ref.catalog.yearOptions()
+                    .ifEmpty {
+                        AddonClient.sameAddonYearCatalog(loadedAddons, chip.ref.addon.manifest.id, chip.ref.catalog.type)
+                            ?.catalog?.yearOptions().orEmpty()
+                    }
+                    .ifEmpty { AddonClient.defaultYearOptions() }
+                if (chip.ref.catalog.isYearCatalog()) {
+                    rawYears.map { y -> SubFilter("year:$y", y, y) }
+                } else {
+                    listOf(SubFilter("year:All", "All", "All years")) + rawYears.map { y ->
+                        SubFilter("year:$y", y, y)
+                    }
+                }
+            }
+            else -> emptyList()
+        }
+        yearFilters = nextYears
+        if (nextYears.none { it.value == selectedYearFilter }) {
+            selectedYearFilter = nextYears.firstOrNull()?.value ?: "All"
+        }
+        yearFilterAdapter.notifyDataSetChanged()
+        yearFiltersView.visibility = if (nextYears.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun activeGenreOrNull(): String? =
         selectedSubFilter.takeIf { !it.equals("All", ignoreCase = true) }
 
+    private fun activeYearOrNull(): String? =
+        selectedYearFilter.takeIf { !it.equals("All", ignoreCase = true) }
+
     private fun loadChipContent(chip: BoardChip) {
         pageJob?.cancel()
         loadingPage = true
         hasMore = false
+        nextRawSkip = 0
         showLoading()
         pageJob = scope.launch {
             try {
@@ -329,9 +386,16 @@ class BoardPage(
                     }
                     is BoardChip.Catalog -> {
                         val genre = activeGenreOrNull()
-                        val page = repo.catalogPage(chip.ref, skip = 0, genre = genre)
-                        hasMore = page.isNotEmpty()
-                        page.map { it.toCard() }
+                        val year = activeYearOrNull()
+                        val res = repo.filteredCatalogPage(
+                            catalog = chip.ref,
+                            genre = genre,
+                            year = year,
+                            rawSkip = 0,
+                        )
+                        nextRawSkip = res.nextRawSkip
+                        hasMore = res.hasMore
+                        res.items.map { it.toCard() }
                     }
                 }
                 cards.clear()
@@ -340,12 +404,31 @@ class BoardPage(
                 gridView.scrollToPosition(0)
                 loadingPage = false
                 if (items.isEmpty()) {
-                    val emptyMsg = if (chip is BoardChip.Library) {
-                        "Your library is empty.\nTap \"+ Library\" on any movie or series to save it here."
+                    val activeGenre = activeGenreOrNull()
+                    val activeYear = activeYearOrNull()
+                    val catalogChip = chip as? BoardChip.Catalog
+                    val hasActiveCatalogFilters = catalogChip != null && (activeGenre != null || (!catalogChip.ref.catalog.isYearCatalog() && activeYear != null))
+                    if (hasActiveCatalogFilters && catalogChip != null) {
+                        val desc = listOfNotNull(activeGenre, activeYear?.let { "from $it" }).joinToString(" ")
+                        showEmptyWithReset("No $desc titles found in ${catalogChip.label}") {
+                            selectedSubFilter = "All"
+                            selectedYearFilter = if (catalogChip.ref.catalog.isYearCatalog()) {
+                                yearFilters.firstOrNull()?.value ?: "All"
+                            } else {
+                                "All"
+                            }
+                            subFilterAdapter.notifyDataSetChanged()
+                            yearFilterAdapter.notifyDataSetChanged()
+                            loadChipContent(catalogChip)
+                        }
                     } else {
-                        "No items in ${chip.label}"
+                        val emptyMsg = if (chip is BoardChip.Library) {
+                            "Your library is empty.\nTap \"+ Library\" on any movie or series to save it here."
+                        } else {
+                            "No items in ${chip.label}"
+                        }
+                        showEmpty(emptyMsg)
                     }
-                    showEmpty(emptyMsg)
                 } else {
                     showGrid()
                 }
@@ -365,16 +448,24 @@ class BoardPage(
         if (lastVisible < cards.size - gridManager.spanCount * 2) return
 
         loadingPage = true
-        val skip = cards.size
+        val rawSkip = nextRawSkip
         val genre = activeGenreOrNull()
+        val year = activeYearOrNull()
         pageJob = scope.launch {
             try {
-                val more = repo.catalogPage(active.ref, skip = skip, genre = genre)
+                val res = repo.filteredCatalogPage(
+                    catalog = active.ref,
+                    genre = genre,
+                    year = year,
+                    rawSkip = rawSkip,
+                )
+                nextRawSkip = res.nextRawSkip
                 val existingIds = cards.map { it.id }.toSet()
-                val unique = more.filterNot { it.id in existingIds }.map { it.toCard() }
+                val unique = res.items.filterNot { it.id in existingIds }.map { it.toCard() }
                 if (unique.isEmpty()) {
-                    hasMore = false
+                    hasMore = res.hasMore && res.nextRawSkip > rawSkip
                 } else {
+                    hasMore = res.hasMore
                     val start = cards.size
                     cards.addAll(unique)
                     cardAdapter.notifyItemRangeInserted(start, unique.size)
@@ -440,6 +531,40 @@ class BoardPage(
         emptyText.text = msg
         emptyText.visibility = View.VISIBLE
         errorHolder.visibility = View.GONE
+    }
+
+    private fun showEmptyWithReset(msg: String, onReset: () -> Unit) {
+        loadingOverlay.visibility = View.GONE
+        gridView.visibility = View.GONE
+        emptyText.visibility = View.GONE
+        errorHolder.removeAllViews()
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(ctx.dp(24), ctx.dp(24), ctx.dp(24), ctx.dp(24))
+            addView(TextView(ctx).apply {
+                text = msg
+                setTextColor(UiColors.TEXT_SECONDARY)
+                textSize = 14.5f * config.textScale
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, ctx.dp(14))
+            })
+            addView(Button(ctx).apply {
+                tag = "action:reset_filters"
+                text = "Reset filters"
+                contentDescription = "Reset filters"
+                setTextColor(Color.WHITE)
+                textSize = 13.5f * config.textScale
+                setTypeface(null, Typeface.BOLD)
+                isAllCaps = false
+                background = accentButtonBg(ctx, 12)
+                minimumHeight = ctx.dp(42)
+                setPadding(ctx.dp(20), ctx.dp(8), ctx.dp(20), ctx.dp(8))
+                setOnClickListener { onReset() }
+            })
+        }
+        errorHolder.addView(box)
+        errorHolder.visibility = View.VISIBLE
     }
 
     private fun showError(msg: String, retry: () -> Unit) {
@@ -551,6 +676,56 @@ class BoardPage(
             holder.tv.setOnClickListener {
                 if (selectedSubFilter == f.value) return@setOnClickListener
                 selectedSubFilter = f.value
+                notifyDataSetChanged()
+                val active = chips.firstOrNull { it.key == selectedKey } ?: return@setOnClickListener
+                loadChipContent(active)
+            }
+        }
+    }
+
+    private inner class YearFilterAdapter : RecyclerView.Adapter<SubFilterVH>() {
+        override fun getItemCount(): Int = yearFilters.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SubFilterVH {
+            val tv = TextView(ctx).apply {
+                textSize = 10.5f * config.textScale
+                typeface = Typeface.DEFAULT_BOLD
+                includeFontPadding = false
+                setSingleLine(true)
+                gravity = Gravity.CENTER
+                minHeight = ctx.dp(if (config.isCar) 28 else 26)
+                setPadding(ctx.dp(11), ctx.dp(3), ctx.dp(11), ctx.dp(3))
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.WRAP_CONTENT,
+                    RecyclerView.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginEnd = ctx.dp(6)
+                }
+            }
+            return SubFilterVH(tv)
+        }
+
+        override fun onBindViewHolder(holder: SubFilterVH, position: Int) {
+            val f = yearFilters[position]
+            val selected = f.value == selectedYearFilter
+            holder.tv.text = f.label
+            holder.tv.tag = f.tag
+            holder.tv.contentDescription = f.label
+            holder.tv.setTextColor(if (selected) UiColors.BADGE_GOLD_TEXT else UiColors.TEXT_MUTED)
+            holder.tv.background = pressableBg(
+                roundedBg(
+                    fillColor = if (selected) UiColors.BADGE_GOLD_BG else Color.TRANSPARENT,
+                    radiusDp = 13,
+                    context = ctx,
+                    strokeColor = if (selected) 0x66FFD452 else UiColors.BORDER_SUBTLE,
+                    strokeDp = 1,
+                ),
+                13,
+                ctx,
+            )
+            holder.tv.setOnClickListener {
+                if (selectedYearFilter == f.value) return@setOnClickListener
+                selectedYearFilter = f.value
                 notifyDataSetChanged()
                 val active = chips.firstOrNull { it.key == selectedKey } ?: return@setOnClickListener
                 loadChipContent(active)

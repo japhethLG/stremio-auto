@@ -187,19 +187,52 @@ data class CatalogDescriptor(
 
     fun hasRequiredExtras(): Boolean = requiredExtras().isNotEmpty()
 
+    fun requiresGenre(): Boolean = requiredExtras().any { it.equals("genre", ignoreCase = true) }
+
     fun supportsSearch(): Boolean = "search" in supportedExtras()
 
     fun genreOptions(): List<String> =
         extra?.firstOrNull { it.name.equals("genre", ignoreCase = true) }?.options.orEmpty()
             .ifEmpty { genres.orEmpty() }
 
+    /** True for Cinemeta-style per-year catalogs (id="year" or genre options consisting of 4-digit years). */
+    fun isYearCatalog(): Boolean {
+        if (id.equals("year", ignoreCase = true)) return true
+        val opts = genreOptions()
+        return opts.size >= 3 && opts.take(5).all { FOUR_DIGIT_YEAR_RE.matches(it.trim()) }
+    }
+
+    /** True when browsable in Board/Discover: no required extras, or only required extra is selectable genre options. */
+    fun isBrowsableCatalog(): Boolean {
+        val req = requiredExtras()
+        if (req.isEmpty()) return true
+        return req.size == 1 && requiresGenre() && genreOptions().isNotEmpty()
+    }
+
+    fun yearOptions(): List<String> = if (isYearCatalog()) {
+        genreOptions()
+    } else {
+        extra?.firstOrNull { it.name.equals("year", ignoreCase = true) }?.options.orEmpty()
+    }
+
+    fun pureGenreOptions(): List<String> = if (isYearCatalog()) emptyList() else genreOptions()
+
     fun displayTitle(): String {
         val base = name?.takeIf { it.isNotBlank() } ?: id
         val prettyType = type.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        if (isYearCatalog()) {
+            return when {
+                base.equals("New", ignoreCase = true) -> "New by Year · $prettyType"
+                !base.contains("year", ignoreCase = true) -> "$base (Year) · $prettyType"
+                else -> "$base · $prettyType"
+            }
+        }
         return "$base · $prettyType"
     }
 
     companion object {
+        private val FOUR_DIGIT_YEAR_RE = Regex("^\\d{4}$")
+
         fun fromJsonObject(obj: JsonObject): CatalogDescriptor? {
             val type = obj["type"].asCleanString() ?: return null
             val id = obj["id"].asCleanString() ?: return null
@@ -250,8 +283,45 @@ data class MetaPreview(
     val posterShape: String? = null,
     val releaseInfo: String? = null,
     val imdbRating: String? = null,
+    val genres: List<String> = emptyList(),
+    val released: String? = null,
 ) {
+    fun releaseYear(): Int? {
+        releaseInfo?.let { ri ->
+            EXTRACT_YEAR_RE.find(ri)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        }
+        return released?.take(4)?.toIntOrNull()
+    }
+
+    fun matchesYear(year: Int): Boolean {
+        val ri = releaseInfo?.trim()
+        if (!ri.isNullOrEmpty()) {
+            val years = EXTRACT_YEAR_RE.findAll(ri).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+            if (years.size >= 2) {
+                val start = minOf(years.first(), years.last())
+                val end = maxOf(years.first(), years.last())
+                return year in start..end
+            }
+            if (years.size == 1) {
+                val start = years.first()
+                if (ri.endsWith("-") || ri.endsWith("–")) {
+                    return year >= start
+                }
+                return start == year
+            }
+        }
+        return released?.take(4)?.toIntOrNull() == year
+    }
+
+    fun matchesGenre(genre: String): Boolean {
+        val target = genre.trim()
+        if (target.isEmpty()) return true
+        return genres.any { it.equals(target, ignoreCase = true) }
+    }
+
     companion object {
+        private val EXTRACT_YEAR_RE = Regex("\\b(19\\d{2}|20\\d{2})\\b")
+
         fun fromJsonObject(obj: JsonObject): MetaPreview? {
             val id = obj["id"].asCleanString() ?: return null
             val type = obj["type"].asCleanString() ?: return null
@@ -263,6 +333,8 @@ data class MetaPreview(
                 posterShape = obj["posterShape"].asCleanString(),
                 releaseInfo = obj["releaseInfo"].asCleanString() ?: obj["year"].asCleanString(),
                 imdbRating = obj["imdbRating"].asCleanString(),
+                genres = obj["genres"].asStringList().ifEmpty { obj["genre"].asStringList() },
+                released = obj["released"].asCleanString(),
             )
         }
     }

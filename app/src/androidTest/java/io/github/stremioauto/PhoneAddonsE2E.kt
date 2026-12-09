@@ -3,6 +3,7 @@ package io.github.stremioauto
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
@@ -51,11 +52,14 @@ class PhoneAddonsE2E {
             }
         }
 
-        // 2. MainActivity board shows Addon D's catalog chip
+        // 2. MainActivity board shows Addon D's catalog chip (scroll horizontal chips to reveal)
         ActivityScenario.launch(MainActivity::class.java).use { mainScenario ->
             E2E.waitUntil(desc = "Addon D catalog chip visible on board", onMain = false) {
                 var ok = false
                 mainScenario.onActivity { act ->
+                    val chips = E2E.findByTag(act.window.decorView, "board:chips") as? RecyclerView
+                    val count = chips?.adapter?.itemCount ?: 0
+                    if (count > 0) chips?.scrollToPosition(count - 1)
                     ok = E2E.findByTag(act.window.decorView, "chip:fake.addon.d:movie:custom") != null
                 }
                 ok

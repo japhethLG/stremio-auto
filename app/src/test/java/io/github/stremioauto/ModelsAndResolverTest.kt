@@ -3,6 +3,7 @@ package io.github.stremioauto
 import io.github.stremioauto.data.AddonDescriptor
 import io.github.stremioauto.data.AddonStreams
 import io.github.stremioauto.data.Manifest
+import io.github.stremioauto.data.MetaPreview
 import io.github.stremioauto.data.MetaResponse
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamResolver
@@ -111,5 +112,39 @@ class ModelsAndResolverTest {
 
         val fallback = StreamResolver.pickNextStream(listOf(gA, gB), "missing", "other")
         assertEquals("A1", fallback!!.second.displayName)
+    }
+
+    @Test
+    fun metaPreviewParsesGenresReleasedAndMatchesYearsIncludingRanges() {
+        val movie = MetaPreview.fromJsonObject(
+            stremioJson.parseToJsonElement(
+                """{"id":"tt1","type":"movie","name":"Dune","releaseInfo":"2024","genres":["Action","Sci-Fi"],"released":"2024-03-01T00:00:00.000Z"}""",
+            ).jsonObject,
+        )!!
+        assertEquals(listOf("Action", "Sci-Fi"), movie.genres)
+        assertEquals(2024, movie.releaseYear())
+        assertTrue(movie.matchesYear(2024))
+        assertFalse(movie.matchesYear(2025))
+        assertTrue(movie.matchesGenre("sci-fi"))
+        assertFalse(movie.matchesGenre("Comedy"))
+
+        val rangeSeries = MetaPreview.fromJsonObject(
+            stremioJson.parseToJsonElement(
+                """{"id":"tt2","type":"series","name":"Show","releaseInfo":"2019-2024","genre":["Drama"]}""",
+            ).jsonObject,
+        )!!
+        assertTrue(rangeSeries.matchesYear(2019))
+        assertTrue(rangeSeries.matchesYear(2022))
+        assertTrue(rangeSeries.matchesYear(2024))
+        assertFalse(rangeSeries.matchesYear(2025))
+
+        val ongoingSeries = MetaPreview.fromJsonObject(
+            stremioJson.parseToJsonElement(
+                """{"id":"tt3","type":"series","name":"Ongoing","releaseInfo":"2022-"}""",
+            ).jsonObject,
+        )!!
+        assertTrue(ongoingSeries.matchesYear(2022))
+        assertTrue(ongoingSeries.matchesYear(2026))
+        assertFalse(ongoingSeries.matchesYear(2021))
     }
 }

@@ -262,8 +262,12 @@ class StreamsPage(
             if (config.isCar) {
                 carSortCycleBtn.visibility = if (totalCount > 1) View.VISIBLE else View.GONE
             } else {
-                sortBarView.visibility = if (totalCount > 1) View.VISIBLE else View.GONE
-                sortAdapter.notifyDataSetChanged()
+                val wantVisible = if (totalCount > 1) View.VISIBLE else View.GONE
+                val changed = sortBarView.visibility != wantVisible
+                sortBarView.visibility = wantVisible
+                if (changed && wantVisible == View.VISIBLE) {
+                    sortAdapter.notifyDataSetChanged()
+                }
             }
         } else {
             countBadge.visibility = View.GONE
@@ -272,14 +276,17 @@ class StreamsPage(
         }
 
         if (groups.size >= 2) {
-            filterTabs = listOf(AddonFilterTab(FILTER_ALL, "All ($totalCount)")) +
+            val newTabs = listOf(AddonFilterTab(FILTER_ALL, "All ($totalCount)")) +
                 groups.map { g -> AddonFilterTab(g.addon.manifest.id, "${g.addon.manifest.name} (${g.streams.size})") }
-            if (selectedAddonFilter != FILTER_ALL && filterTabs.none { it.id == selectedAddonFilter }) {
-                selectedAddonFilter = FILTER_ALL
+            if (newTabs != filterTabs || addonFiltersView.visibility != View.VISIBLE) {
+                filterTabs = newTabs
+                if (selectedAddonFilter != FILTER_ALL && filterTabs.none { it.id == selectedAddonFilter }) {
+                    selectedAddonFilter = FILTER_ALL
+                }
+                addonFiltersView.visibility = View.VISIBLE
+                filterAdapter.notifyDataSetChanged()
             }
-            addonFiltersView.visibility = View.VISIBLE
-            filterAdapter.notifyDataSetChanged()
-        } else {
+        } else if (filterTabs.isNotEmpty() || addonFiltersView.visibility != View.GONE) {
             filterTabs = emptyList()
             selectedAddonFilter = FILTER_ALL
             addonFiltersView.visibility = View.GONE
