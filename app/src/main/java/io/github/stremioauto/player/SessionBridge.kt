@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import androidx.media3.common.Player
 import io.github.stremioauto.AppGraph
 import io.github.stremioauto.CarLink
 import io.github.stremioauto.car.SurfaceRules
@@ -112,6 +113,7 @@ class SessionBridge(
     }
 
     fun publishRequest(request: PlayRequest) {
+        if (!session.isActive) session.isActive = true
         val title = request.name
         val artist = request.episodeLabel?.takeIf { it.isNotBlank() } ?: request.addonName
         val art = request.poster.orEmpty()
@@ -159,10 +161,12 @@ class SessionBridge(
 
     override fun onStateChanged(playbackState: Int, isPlaying: Boolean) {
         if (released) return
+        val buffering = !isPlaying && playbackState == Player.STATE_BUFFERING && player.exoPlayer.playWhenReady
+        if (!session.isActive && (isPlaying || buffering)) session.isActive = true
         lastPlaying = isPlaying
         lastPublishedPos = player.positionMs
         lastPublishedAt = SystemClock.elapsedRealtime()
-        session.setPlaybackState(CarLink.buildPlaybackState(isPlaying, lastPublishedPos, 1f))
+        session.setPlaybackState(CarLink.buildPlaybackState(isPlaying, lastPublishedPos, 1f, buffering = buffering))
     }
 
     override fun onPositionTick(positionMs: Long, durationMs: Long) {

@@ -1,10 +1,14 @@
 package io.github.stremioauto.player
 
 import android.content.Context
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -15,8 +19,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import io.github.stremioauto.MediaService
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.Playable
 import io.github.stremioauto.data.Settings
@@ -51,14 +59,96 @@ class CarPlayer(
     private val listeners = mutableSetOf<Listener>()
 
     private val trackSelector = DefaultTrackSelector(appContext)
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(
-        appContext,
-        DefaultRenderersFactory(appContext)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
-    )
+    private val renderersFactory = object : DefaultRenderersFactory(appContext) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioTrackPlaybackParams: Boolean,
+        ): AudioSink {
+            // Use no-arg Builder so Media3 honors DEFAULT_AUDIO_CAPABILITIES (PCM-only, no passthrough/offload)
+            // and downmix multichannel (5.1/7.1) to 2ch 16-bit stereo PCM for Android Auto's media sink.
+            return DefaultAudioSink.Builder()
+                .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                .setAudioProcessors(arrayOf(StereoDownmixAudioProcessor()))
+                .setEnableFloatOutput(false)
+                .setEnableAudioTrackPlaybackParams(false)
+                .build()
+        }
+    }
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        .setEnableDecoderFallback(true)
+
+    private val audioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build()
+
+    val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
         .setTrackSelector(trackSelector)
+        .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+        .setHandleAudioBecomingNoisy(true)
         .setLooper(Looper.getMainLooper())
         .build()
+        .apply { volume = 1.0f }
+
+    private val audioManager: AudioManager? = appContext.getSystemService(AudioManager::class.java)
+    private var resumeOnFocusGain = false
+    @Volatile var hasAudioFocus: Boolean = false
+        private set
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                exoPlayer.volume = 1.0f
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    exoPlayer.play()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                exoPlayer.volume = 0.2f
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                resumeOnFocusGain = exoPlayer.isPlaying
+                if (exoPlayer.isPlaying) exoPlayer.pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                resumeOnFocusGain = false
+                exoPlayer.pause()
+            }
+        }
+    }
+
+    private val focusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build(),
+        )
+        .setAcceptsDelayedFocusGain(true)
+        .setOnAudioFocusChangeListener(focusListener, mainHandler)
+        .build()
+
+    fun ensureAudioFocus() {
+        val am = audioManager ?: return
+        if (hasAudioFocus || !exoPlayer.playWhenReady) return
+        val res = am.requestAudioFocus(focusRequest)
+        if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            hasAudioFocus = true
+            exoPlayer.volume = 1.0f
+        } else if (res == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
+            Log.w(TAG, "Audio focus request returned FAILED (isForeground=${MediaService.isForeground})")
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        resumeOnFocusGain = false
+        hasAudioFocus = false
+        runCatching { audioManager?.abandonAudioFocusRequest(focusRequest) }
+    }
 
     var currentRequest: PlayRequest? = null
         private set
@@ -83,7 +173,12 @@ class CarPlayer(
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) lastError = null
+            if (playbackState == Player.STATE_READY) {
+                lastError = null
+                if (exoPlayer.playWhenReady && !hasAudioFocus && MediaService.isForeground) {
+                    ensureAudioFocus()
+                }
+            }
             listeners.toList().forEach { it.onStateChanged(playbackState, exoPlayer.isPlaying) }
             if (playbackState == Player.STATE_ENDED) {
                 listeners.toList().forEach { it.onEnded() }
@@ -91,6 +186,9 @@ class CarPlayer(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && !hasAudioFocus && MediaService.isForeground) {
+                ensureAudioFocus()
+            }
             listeners.toList().forEach { it.onStateChanged(exoPlayer.playbackState, isPlaying) }
         }
 
@@ -199,6 +297,14 @@ class CarPlayer(
             exoPlayer.setMediaSource(mediaSource, request.startPositionMs.coerceAtLeast(0L))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
+            MediaService.startPlaybackForeground(
+                appContext,
+                request.name,
+                request.episodeLabel ?: request.addonName,
+            )
+            if (MediaService.isForeground) {
+                ensureAudioFocus()
+            }
         } catch (t: Throwable) {
             val msg = t.message ?: "Unable to open stream"
             lastError = msg
@@ -207,10 +313,21 @@ class CarPlayer(
     }
 
     fun play() {
+        currentRequest?.let { req ->
+            MediaService.startPlaybackForeground(
+                appContext,
+                req.name,
+                req.episodeLabel ?: req.addonName,
+            )
+        }
         exoPlayer.play()
+        if (MediaService.isForeground) {
+            ensureAudioFocus()
+        }
     }
 
     fun pause() {
+        resumeOnFocusGain = false
         exoPlayer.pause()
     }
 
@@ -230,6 +347,8 @@ class CarPlayer(
 
     fun stop() {
         exoPlayer.stop()
+        abandonAudioFocus()
+        MediaService.stopPlaybackForeground(appContext)
         currentRequest = null
         currentPlayable = null
     }
@@ -332,7 +451,13 @@ class CarPlayer(
     fun release() {
         mainHandler.removeCallbacks(tickRunnable)
         exoPlayer.removeListener(playerListener)
+        abandonAudioFocus()
+        MediaService.stopPlaybackForeground(appContext)
         exoPlayer.release()
         listeners.clear()
+    }
+
+    companion object {
+        private const val TAG = "CarPlayer"
     }
 }

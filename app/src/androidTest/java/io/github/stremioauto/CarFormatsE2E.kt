@@ -1,9 +1,12 @@
 package io.github.stremioauto
 
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.stremioauto.player.CarPlayer
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,6 +35,15 @@ class CarFormatsE2E {
     @Test
     fun mkvEmbeddedSrtExternalSrtAndFfmpegAc3DtsDecodeCleanly() {
         val h = CarHarness(800, 480, 160).also { harness = it }
+
+        // Verify Android Auto audio pipeline configuration: USAGE_MEDIA + MOVIE + full volume + active MediaSession
+        E2E.runOnMain {
+            val exo = h.host.player!!.exoPlayer
+            assertEquals(C.USAGE_MEDIA, exo.audioAttributes.usage)
+            assertEquals(C.AUDIO_CONTENT_TYPE_MOVIE, exo.audioAttributes.contentType)
+            assertEquals(1.0f, exo.volume, 0.001f)
+            assertTrue("Shared MediaSession should be active", CarLink.mediaSession(E2E.targetCtx).isActive)
+        }
 
         // Open Movie Streams
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
@@ -93,6 +105,8 @@ class CarFormatsE2E {
                 (st == Player.STATE_READY || st == Player.STATE_ENDED) && (readyWithAudio.get() || p.hasSelectedAudioTrack())
             }
             assertNull(E2E.callOnMain { h.host.player!!.lastError })
+            val sessionId = E2E.callOnMain { h.host.player!!.exoPlayer.audioSessionId }
+            assertNotEquals("$label should have a valid audioSessionId", C.AUDIO_SESSION_ID_UNSET, sessionId)
         } finally {
             E2E.runOnMain {
                 h.host.player?.removeListener(listener)

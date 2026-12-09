@@ -1,6 +1,7 @@
 package io.github.stremioauto
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
@@ -55,6 +56,12 @@ object CarLink {
         sharedSession?.let { return it }
         return synchronized(this) {
             sharedSession ?: MediaSession(ctx.applicationContext, "stremio-auto").also { session ->
+                session.setPlaybackToLocal(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build(),
+                )
                 session.setCallback(idleCallback, Handler(Looper.getMainLooper()))
                 session.setPlaybackState(buildPlaybackState(false))
                 session.isActive = true
@@ -67,7 +74,13 @@ object CarLink {
         playing: Boolean,
         positionMs: Long = PlaybackState.PLAYBACK_POSITION_UNKNOWN,
         rate: Float = 1f,
+        buffering: Boolean = false,
     ): PlaybackState {
+        val state = when {
+            playing -> PlaybackState.STATE_PLAYING
+            buffering -> PlaybackState.STATE_BUFFERING
+            else -> PlaybackState.STATE_PAUSED
+        }
         return PlaybackState.Builder()
             .setActions(
                 PlaybackState.ACTION_PLAY or
@@ -84,7 +97,7 @@ object CarLink {
             .addCustomAction(
                 PlaybackState.CustomAction.Builder(ACTION_FORWARD, "Forward 10 s", R.drawable.ic_forward_10).build(),
             )
-            .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, positionMs, rate)
+            .setState(state, positionMs, rate)
             .build()
     }
 
@@ -109,6 +122,10 @@ object CarLink {
         pending = request
         session.setPlaybackState(waitingForCarState(ctx))
         return false
+    }
+
+    fun onForegroundServiceActive() {
+        host?.player?.ensureAudioFocus()
     }
 
     fun consumePending(): PlayRequest? = synchronized(this) {

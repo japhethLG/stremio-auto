@@ -57,11 +57,13 @@ class CarPlaybackE2E {
             h.host.inPlayer && p != null && p.playbackState == Player.STATE_READY && p.positionMs > 300L
         }
 
-        // Verify MediaSession metadata & PLAYING state
+        // Verify MediaSession metadata, PLAYING state, mediaPlayback foreground service, and Android 15 audio focus
         val controller = E2E.callOnMain { MediaController(E2E.targetCtx, CarLink.mediaSession(E2E.targetCtx).sessionToken) }
-        E2E.waitUntil(desc = "MediaSession STATE_PLAYING with movie title") {
+        E2E.waitUntil(desc = "MediaSession STATE_PLAYING with movie title and audio focus granted") {
             controller.playbackState?.state == PlaybackState.STATE_PLAYING &&
-                controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) == "Fake Movie 1"
+                controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) == "Fake Movie 1" &&
+                MediaService.isForeground &&
+                h.host.player?.hasAudioFocus == true
         }
 
         // Verify tap at center shows player:overlay (review fix 1) and frame is non-blank

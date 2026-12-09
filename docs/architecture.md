@@ -12,7 +12,7 @@ app/src/main/java/io/github/stremioauto/
 ├── MainActivity.kt          Phone launcher: banners, search bar, shared Navigator (PHONE mode), bottom RemoteBar
 ├── SettingsActivity.kt      Stremio login/logout, addon management, streaming server URL + test, language & car preferences
 ├── RemoteBar.kt             MediaController-bound phone playback control bar (adapted from yt-auto)
-├── MediaService.kt          MediaBrowserService exposing MediaSession token and Continue Watching browse tree
+├── MediaService.kt          MediaBrowserService exposing MediaSession token, Continue Watching browse tree, and `mediaPlayback` foreground service for Android 15 audio focus
 ├── data/
 │   ├── Models.kt            kotlinx.serialization models for Stremio API, manifests, catalogs, meta, streams, subtitles, library
 │   ├── AddonClient.kt       URL builder, resource/idPrefix capability matcher, board & search catalog filters
@@ -31,7 +31,8 @@ app/src/main/java/io/github/stremioauto/
 │   ├── DetailPage.kt        Hero metadata, Watch CTA for movies, season tabs (Specials last) + episode list for series
 │   └── StreamsPage.kt       Parallel addon stream groups, Last Played pinning, torrent server availability badges
 ├── player/
-│   ├── CarPlayer.kt         Media3 1.9.0 ExoPlayer + Jellyfin FFmpeg extension (EXTENSION_RENDERER_MODE_ON), per-request headers, external subtitles, track selection
+│   ├── CarPlayer.kt         Media3 1.9.0 ExoPlayer + Jellyfin FFmpeg extension (EXTENSION_RENDERER_MODE_PREFER), PCM-only stereo AudioSink, explicit USAGE_MEDIA audio focus, per-request headers, external subtitles, track selection
+│   ├── StereoDownmixAudioProcessor.kt  ITU-R BS.775 multichannel (3..8+ ch) to 2-channel 16-bit stereo PCM downmixer for Android Auto's stereo audio sink
 │   ├── SessionBridge.kt     Mirrors ExoPlayer state/metadata to framework MediaSession & routes steering-wheel/media-card actions
 │   ├── Gestures.kt          Pure math for double-tap skip, drag-to-seek, seek-bar tap, clock formatting (adapted from yt-auto)
 │   └── WheelKeys.kt         Steering-wheel tap-to-skip / hold-to-seek state machine (adapted from yt-auto)
