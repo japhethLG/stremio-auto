@@ -8,14 +8,15 @@ Watch your Stremio library and addons on your car's Android Auto screen, powered
 
 ## Features
 
-- **Native car & phone UI:** Browse Continue Watching, your Stremio Library, and all installed addon catalogs with poster grids and pagination, sized for car touchscreens (tested at 800×480 and 1920×720).
-- **Native Media3 + FFmpeg playback:** Hardware/platform decoding with the Jellyfin Media3 FFmpeg audio decoder fallback for MKV containers and AC3 / EAC3 / DTS / TrueHD audio tracks that WebViews cannot play.
-- **Embedded & addon subtitles:** Supports embedded MKV SRT/VTT/ASS tracks and external subtitle addons, with configurable subtitle size, preferred audio/subtitle languages, and an in-car track picker.
+- **Native car & phone UI:** Dark obsidian-violet Stremio-inspired interface with Continue Watching, Discover genre filters, Library Movies/Series filters, IMDb ★ / year / watched poster badges, and responsive poster grids sized for car touchscreens (tested at 800×480 and 1920×720).
+- **Rich detail & stream selection:** Full-bleed backdrop scrim, title logo, cast/director credits, `Resume · MM:SS` CTA, local + Stremio account Library sync (`datastorePut`), Watched tracking, addon filter tabs, and color-coded quality/HDR/codec/audio/size/seeder/source badges (`4K`, `1080p`, `DV`, `HDR10+`, `HEVC`, `Atmos`, `DTS`, `Direct`, `P2P`).
+- **Native Media3 + FFmpeg playback:** Hardware-first `MediaCodec` decoding for standard AAC/MP3 with Jellyfin Media3 FFmpeg audio fallback for AC3 / EAC3 / DTS / TrueHD, zero-allocation 5.1/7.1 stereo downmixing for Android Auto's PCM audio sink, and Android 15 `mediaPlayback` foreground audio focus support.
+- **In-player controls & embedded/addon subtitles:** Cinema gradient overlay with deterministic tap & jitter-scroll reveal, in-overlay **Audio & Subtitles Track Picker**, **Playback Speed** (`0.75×`–`2.0×`), **Aspect Ratio** (`Fit`/`Fill`/`Stretch`), **Streams** switcher, and a live **P2P swarm stats HUD** (`peers · MB/s · %`).
 - **Touch gestures & steering-wheel controls:** Tap to show/hide player controls, double-tap left/right to skip ±10 s, drag horizontally to seek, plus Android Auto media card controls and steering-wheel buttons (tap for next episode, hold to seek ±10 s).
-- **Series & autoplay next episode:** Season tabs (with Specials placed last), episode picker, and a 5-second autoplay countdown that automatically prefers the next episode's matching `bingeGroup` or same addon.
-- **Continue Watching & reconnect resume:** Tracks watch progress locally, merges with your Stremio account library, marks items watched at ≥ 92%, and resumes where you left off when reconnecting to the car.
-- **Phone companion & remote control:** Sign in to your Stremio account, manage custom addons by URL, search, queue streams for the car, and control active car playback from the bottom `RemoteBar`.
-- **Built-in BitTorrent streaming server + Direct HTTP / Debrid support:** Plays direct HTTP/HLS/Debrid addon streams directly (including custom `proxyHeaders`), and streams P2P torrent (`infoHash`) streams out of the box using a bundled pure-Kotlin port of Stremio's `EngineFS` streaming server (no external Stremio app required; external server URL remains selectable in Settings).
+- **Series & autoplay next episode:** Season tabs (with Specials placed last), episode progress bars, air dates, per-episode watched toggles, and a 5-second autoplay countdown that automatically prefers the next episode's matching `bingeGroup` or same addon.
+- **Continue Watching & reconnect resume:** Tracks watch progress locally, merges with your Stremio account library, supports dismissing Continue Watching entries, marks items watched at ≥ 92%, and resumes where you left off when reconnecting to the car.
+- **Phone companion & remote control:** 4-tab bottom navigation (**Board**, **Discover**, **Library**, **Addons**), dedicated Addons manager (install by URL with resource/type cards), search, stream queueing for the car, and a lifecycle-aware bottom `RemoteBar` that pauses polling when the phone screen is off.
+- **Built-in BitTorrent streaming server + low-power mobile lifecycle:** Plays direct HTTP/HLS/Debrid addon streams directly (including custom `proxyHeaders`), and streams P2P torrent (`infoHash`) streams out of the box via a bundled pure-Kotlin port of Stremio's `EngineFS` streaming server with mobile thermal limits (20 peers, upload choking, automatic idle/disconnect shutdown, and optional ~48 MB windowed lookahead + 720p car resolution battery toggles).
 
 ## Requirements
 
@@ -51,7 +52,7 @@ If installer spoofing is not available on your phone:
 
 - **Debrid & HTTP addons** (Real-Debrid, TorBox, AllDebrid, direct MP4/MKV/HLS streams) play **directly inside Stremio Auto**.
 - **P2P torrent streams** (`infoHash`) work **out of the box** via Stremio Auto's bundled pure-Kotlin port of Stremio's original `EngineFS` streaming server (`server.js` v4.20.8) implementing BEP-3/5/9/10/15/23 BitTorrent peer wire, `ut_metadata`, HTTP/1.1 Range streaming with sequential piece prioritization, DLNA headers, `/subtitles.vtt` & `/subtitles.srt` conversion, and `/proxy`.
-- The built-in server is enabled by default under **Settings › Streaming Server** (listening locally on `127.0.0.1:11470`–`11474`). Uncheck **Use built-in streaming server** if you prefer to route torrents through an external Stremio streaming server on your phone or LAN, and tap **Test** to verify connectivity.
+- The built-in server is enabled by default under **Settings › Streaming Server** (listening locally on `127.0.0.1:11470`–`11474`) with mobile thermal protections (max 20 peers, upload seeding choked, `4 MB/s` soft cap once `≥ 16 MiB` buffered, automatic pause/removal when playback stops, and full shutdown on car disconnect). Uncheck **Use built-in streaming server** if you prefer an external Stremio server on your phone or LAN, or toggle **Limit torrent lookahead buffer (~48 MB, saves battery)** and **Limit car video resolution to 720p (saves battery)** in Settings to tune smoothness vs. phone temperature.
 
 ## How It Works
 
@@ -97,8 +98,9 @@ The automated E2E suite runs on a headless `google_apis` emulator without a real
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md) — module/package architecture, car projection pipeline, and playback flow.
-- [docs/testing.md](docs/testing.md) — unit tests, differential parity suite vs original `server.js`, all 13 instrumented E2E suites, and emulator testing strategy.
+- [docs/architecture.md](docs/architecture.md) — module/package architecture, car projection pipeline, audio routing, and playback flow.
+- [docs/performance.md](docs/performance.md) — screen-off heating investigation, `yt-auto` vs. BitTorrent/Media3 root causes, battery toggles, and before/after benchmarks.
+- [docs/testing.md](docs/testing.md) — unit tests, differential parity suite vs original `server.js`, all 14 instrumented E2E suites, and emulator testing strategy.
 
 ## Credits
 
