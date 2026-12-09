@@ -1,26 +1,33 @@
 package io.github.stremioauto
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import io.github.stremioauto.data.SubtitleSize
 import io.github.stremioauto.data.VideoAspect
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.accentButtonBg
+import io.github.stremioauto.ui.appBackground
 import io.github.stremioauto.ui.cardBg
 import io.github.stremioauto.ui.dp
+import io.github.stremioauto.ui.pillBadge
+import io.github.stremioauto.ui.pressableBg
 import io.github.stremioauto.ui.roundedBg
+import io.github.stremioauto.ui.sectionHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,48 +51,49 @@ class SettingsActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(UiColors.BG)
+            background = appBackground(this@SettingsActivity)
             fitsSystemWindows = true
         }
 
-        // Header bar
+        // Sleek header bar
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(UiColors.SURFACE)
-            setPadding(dp(8), dp(8), dp(16), dp(8))
+            setBackgroundColor(0xD90D0B19.toInt())
+            setPadding(dp(10), dp(8), dp(16), dp(8))
             addView(ImageButton(this@SettingsActivity).apply {
                 tag = "settings:back"
                 contentDescription = getString(R.string.back)
                 setImageResource(R.drawable.ic_arrow_back)
-                setColorFilter(Color.WHITE)
-                setBackgroundColor(Color.TRANSPARENT)
-                minimumWidth = dp(48)
-                minimumHeight = dp(48)
+                setColorFilter(UiColors.TEXT_PRIMARY)
+                background = pressableBg(roundedBg(0x18FFFFFF, 18, this@SettingsActivity), 18, this@SettingsActivity)
+                minimumWidth = dp(40)
+                minimumHeight = dp(40)
+                setPadding(dp(9), dp(9), dp(9), dp(9))
                 setOnClickListener { finish() }
-            })
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
             addView(TextView(this@SettingsActivity).apply {
                 text = getString(R.string.settings)
                 setTextColor(UiColors.TEXT_PRIMARY)
-                textSize = 19f
+                textSize = 18.5f
                 setTypeface(null, Typeface.BOLD)
-                setPadding(dp(8), 0, 0, 0)
+                setPadding(dp(12), 0, 0, 0)
             })
         }
         root.addView(header)
-        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER_SUBTLE) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(32))
+            setPadding(dp(14), dp(8), dp(14), dp(36))
         }
 
         // 1. Account section
         body.addView(sectionTitle("Stremio Account"))
         accountSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 12)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = cardBg(this@SettingsActivity, 14)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         body.addView(accountSection)
         renderAccountSection()
@@ -94,8 +102,8 @@ class SettingsActivity : Activity() {
         body.addView(sectionTitle("Addons"))
         val addonsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 12)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = cardBg(this@SettingsActivity, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(14))
         }
         addonsListContainer = LinearLayout(this).apply {
             tag = "settings:addons_list"
@@ -107,7 +115,7 @@ class SettingsActivity : Activity() {
         addonStatusTv = TextView(this).apply {
             tag = "settings:addon_error"
             setTextColor(UiColors.ERROR)
-            textSize = 13f
+            textSize = 12.5f
             setPadding(0, dp(6), 0, 0)
             visibility = View.GONE
         }
@@ -123,7 +131,7 @@ class SettingsActivity : Activity() {
                     try {
                         val added = app.repository.addAddonByUrl(url)
                         addonUrlInput.setText("")
-                        addonStatusTv.setTextColor(UiColors.ACCENT_LIGHT)
+                        addonStatusTv.setTextColor(UiColors.BADGE_GREEN_TEXT)
                         addonStatusTv.text = "Added ${added.manifest.name}"
                         addonStatusTv.visibility = View.VISIBLE
                         renderAddonsList()
@@ -155,8 +163,8 @@ class SettingsActivity : Activity() {
         body.addView(sectionTitle("Streaming Server (Torrents)"))
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 12)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = cardBg(this@SettingsActivity, 14)
+            setPadding(dp(14), dp(10), dp(14), dp(12))
         }
         val serverInput = styledInput("http://127.0.0.1:11470", "settings:server_url").apply {
             setText(app.settings.serverUrl)
@@ -164,12 +172,12 @@ class SettingsActivity : Activity() {
         serverStatusTv = TextView(this).apply {
             tag = "settings:server_status"
             setTextColor(UiColors.TEXT_SECONDARY)
-            textSize = 13f
-            setPadding(0, dp(6), 0, 0)
+            textSize = 12.5f
+            setPadding(0, dp(6), 0, dp(6))
         }
         fun refreshServerUi(useBuiltIn: Boolean) {
             serverInput.isEnabled = !useBuiltIn
-            serverInput.alpha = if (useBuiltIn) 0.5f else 1.0f
+            serverInput.alpha = if (useBuiltIn) 0.45f else 1.0f
             if (useBuiltIn) {
                 serverStatusTv.setTextColor(UiColors.TEXT_SECONDARY)
                 serverStatusTv.text = "Starting built-in server…"
@@ -179,8 +187,8 @@ class SettingsActivity : Activity() {
                             app.settings.effectiveServerUrl(this@SettingsActivity)
                         }
                         if (app.settings.useBuiltInServer) {
-                            serverStatusTv.setTextColor(Color.parseColor("#66BB6A"))
-                            serverStatusTv.text = "Built-in server active at $url"
+                            serverStatusTv.setTextColor(UiColors.BADGE_GREEN_TEXT)
+                            serverStatusTv.text = "● Built-in server active at $url"
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -196,19 +204,22 @@ class SettingsActivity : Activity() {
                 serverStatusTv.text = "Using external streaming server"
             }
         }
-        val builtInToggle = toggleRow(
-            "Use built-in streaming server",
-            "settings:builtin_server",
-            app.settings.useBuiltInServer,
-        ) { checked ->
-            app.settings.useBuiltInServer = checked
-            refreshServerUi(checked)
-        }
-        serverCard.addView(builtInToggle)
+        serverCard.addView(
+            toggleRow(
+                title = "Use built-in streaming server",
+                subtitle = "Streams BitTorrent peers directly on device",
+                tagName = "settings:builtin_server",
+                checked = app.settings.useBuiltInServer,
+            ) { checked ->
+                app.settings.useBuiltInServer = checked
+                refreshServerUi(checked)
+            },
+        )
+        serverCard.addView(cardDivider())
         val serverRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(10), 0, 0)
             addView(serverInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(primaryButton("Test", "settings:server_test_btn") {
                 if (!app.settings.useBuiltInServer) {
@@ -217,8 +228,8 @@ class SettingsActivity : Activity() {
                 serverStatusTv.text = "Testing…"
                 scope.launch {
                     val ok = app.repository.isStreamingServerReachable()
-                    serverStatusTv.setTextColor(if (ok) Color.parseColor("#66BB6A") else UiColors.ERROR)
-                    serverStatusTv.text = if (ok) "Connected to streaming server" else "Server unreachable"
+                    serverStatusTv.setTextColor(if (ok) UiColors.BADGE_GREEN_TEXT else UiColors.ERROR)
+                    serverStatusTv.text = if (ok) "● Connected to streaming server" else "Server unreachable"
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(8)
@@ -226,11 +237,13 @@ class SettingsActivity : Activity() {
         }
         serverCard.addView(serverRow)
         serverCard.addView(serverStatusTv)
+        serverCard.addView(cardDivider())
         serverCard.addView(
             toggleRow(
-                "Limit torrent lookahead buffer (~48 MB, saves battery)",
-                "settings:torrent_windowed",
-                app.settings.torrentWindowedStreaming,
+                title = "Limit torrent lookahead buffer",
+                subtitle = "Caps buffer to ~48 MB to save battery and heat",
+                tagName = "settings:torrent_windowed",
+                checked = app.settings.torrentWindowedStreaming,
             ) { checked ->
                 app.settings.torrentWindowedStreaming = checked
             },
@@ -242,27 +255,40 @@ class SettingsActivity : Activity() {
         body.addView(sectionTitle("Playback & Car Preferences"))
         val playbackCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 12)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = cardBg(this@SettingsActivity, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(10))
         }
 
-        val audioInput = styledInput("Audio language (e.g. en)", "settings:audio_lang").apply {
+        val audioInput = styledInput("en", "settings:audio_lang").apply {
             setText(app.settings.preferredAudioLang)
         }
-        val subInput = styledInput("Subtitle language (e.g. en, or off)", "settings:sub_lang").apply {
+        val subInput = styledInput("en or off", "settings:sub_lang").apply {
             setText(app.settings.preferredSubtitleLang)
         }
-        playbackCard.addView(smallLabel("Preferred audio language (ISO code)"))
-        playbackCard.addView(audioInput)
-        playbackCard.addView(smallLabel("Preferred subtitle language (ISO code or 'off')"))
-        playbackCard.addView(subInput)
+        val langRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(smallLabel("Audio language"))
+                addView(audioInput)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            })
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(smallLabel("Subtitle language"))
+                addView(subInput)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        playbackCard.addView(langRow)
         playbackCard.addView(secondaryButton("Save languages", "settings:save_langs") {
             app.settings.preferredAudioLang = audioInput.text.toString()
             app.settings.preferredSubtitleLang = subInput.text.toString()
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
             bottomMargin = dp(10)
         })
+        playbackCard.addView(cardDivider())
 
         val aspectBtn = secondaryButton("Video aspect: ${app.settings.aspect.label}", "settings:aspect") {}
         aspectBtn.setOnClickListener {
@@ -272,6 +298,7 @@ class SettingsActivity : Activity() {
             aspectBtn.text = "Video aspect: ${next.label}"
         }
         playbackCard.addView(aspectBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
             bottomMargin = dp(8)
         })
 
@@ -285,27 +312,38 @@ class SettingsActivity : Activity() {
         playbackCard.addView(subSizeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(8)
         })
+        playbackCard.addView(cardDivider())
 
-        playbackCard.addView(toggleRow("Autoplay next episode", "settings:autoplay", app.settings.autoplayNext) {
+        playbackCard.addView(toggleRow("Autoplay next episode", "Automatically start the next episode after countdown", "settings:autoplay", app.settings.autoplayNext) {
             app.settings.autoplayNext = it
         })
-        playbackCard.addView(toggleRow("Resume on car reconnect", "settings:resume_reconnect", app.settings.resumeOnReconnect) {
+        playbackCard.addView(cardDivider())
+        playbackCard.addView(toggleRow("Resume on car reconnect", "Continue last video when reconnecting to Android Auto", "settings:resume_reconnect", app.settings.resumeOnReconnect) {
             app.settings.resumeOnReconnect = it
         })
-        playbackCard.addView(toggleRow("Keep playing when another car app is open", "settings:keep_bg", app.settings.keepPlayingInBackground) {
+        playbackCard.addView(cardDivider())
+        playbackCard.addView(toggleRow("Background audio in car", "Keep audio playing when switching to another car app", "settings:keep_bg", app.settings.keepPlayingInBackground) {
             app.settings.keepPlayingInBackground = it
         })
-        playbackCard.addView(toggleRow("Limit car video resolution to 720p (saves battery)", "settings:limit_720p", app.settings.limitCarVideo720p) {
+        playbackCard.addView(cardDivider())
+        playbackCard.addView(toggleRow("Limit car video to 720p", "Reduces decode heat and battery drain on car display", "settings:limit_720p", app.settings.limitCarVideo720p) {
             app.settings.limitCarVideo720p = it
         })
         body.addView(playbackCard)
 
-        // Driving safety warning
-        body.addView(TextView(this).apply {
-            text = getString(R.string.driving_warning)
-            setTextColor(UiColors.WARNING_TEXT)
-            textSize = 12.5f
-            setPadding(dp(4), dp(20), dp(4), dp(8))
+        // Driving safety notice card
+        body.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(UiColors.WARNING_BG, 12, this@SettingsActivity, strokeColor = 0x44FFB84D, strokeDp = 1)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.driving_warning)
+                setTextColor(UiColors.WARNING_TEXT)
+                textSize = 12f
+            })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(16)
         })
 
         val scroll = ScrollView(this).apply { addView(body) }
@@ -316,21 +354,57 @@ class SettingsActivity : Activity() {
     private fun renderAccountSection() {
         accountSection.removeAllViews()
         if (app.account.isSignedIn) {
-            accountSection.addView(TextView(this).apply {
-                tag = "settings:signed_in_text"
-                text = "Signed in as ${app.account.email}"
-                setTextColor(UiColors.TEXT_PRIMARY)
-                textSize = 15f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, 0, 0, dp(10))
-            })
-            accountSection.addView(secondaryButton("Sign out", "settings:logout_btn") {
-                scope.launch {
-                    app.repository.logout()
-                    renderAccountSection()
-                    renderAddonsList()
+            val email = app.account.email.orEmpty()
+            val initial = email.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+            val userRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(12))
+
+                val avatar = FrameLayout(this@SettingsActivity).apply {
+                    background = accentButtonBg(this@SettingsActivity, 20)
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = initial
+                        setTextColor(Color.WHITE)
+                        textSize = 16f
+                        setTypeface(null, Typeface.BOLD)
+                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
                 }
-            })
+                addView(avatar, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                    marginEnd = dp(12)
+                })
+
+                val infoCol = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@SettingsActivity).apply {
+                        tag = "settings:signed_in_text"
+                        text = "Signed in as $email"
+                        setTextColor(UiColors.TEXT_PRIMARY)
+                        textSize = 14f
+                        setTypeface(null, Typeface.BOLD)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    addView(
+                        pillBadge(this@SettingsActivity, "Synced", UiColors.BADGE_GREEN_BG, UiColors.BADGE_GREEN_TEXT, 10f, radiusDp = 8, padHDp = 7, padVDp = 2),
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(4)
+                        },
+                    )
+                }
+                addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            accountSection.addView(userRow)
+            accountSection.addView(
+                secondaryButton("Sign out", "settings:logout_btn") {
+                    scope.launch {
+                        app.repository.logout()
+                        renderAccountSection()
+                        renderAddonsList()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+            )
         } else {
             val emailInput = styledInput("Email", "settings:email").apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
@@ -341,8 +415,8 @@ class SettingsActivity : Activity() {
             val errTv = TextView(this).apply {
                 tag = "settings:login_error"
                 setTextColor(UiColors.ERROR)
-                textSize = 13f
-                setPadding(0, dp(6), 0, 0)
+                textSize = 12.5f
+                setPadding(0, dp(8), 0, 0)
                 visibility = View.GONE
             }
             accountSection.addView(emailInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -351,23 +425,26 @@ class SettingsActivity : Activity() {
             accountSection.addView(passInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             })
-            accountSection.addView(primaryButton("Sign in", "settings:login_btn") {
-                errTv.visibility = View.GONE
-                val email = emailInput.text.toString().trim()
-                val pass = passInput.text.toString()
-                scope.launch {
-                    try {
-                        app.repository.login(email, pass)
-                        renderAccountSection()
-                        renderAddonsList()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        errTv.text = t.message ?: "Login failed"
-                        errTv.visibility = View.VISIBLE
+            accountSection.addView(
+                primaryButton("Sign in", "settings:login_btn") {
+                    errTv.visibility = View.GONE
+                    val email = emailInput.text.toString().trim()
+                    val pass = passInput.text.toString()
+                    scope.launch {
+                        try {
+                            app.repository.login(email, pass)
+                            renderAccountSection()
+                            renderAddonsList()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            errTv.text = t.message ?: "Login failed"
+                            errTv.visibility = View.VISIBLE
+                        }
                     }
-                }
-            })
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+            )
             accountSection.addView(errTv)
         }
     }
@@ -396,28 +473,40 @@ class SettingsActivity : Activity() {
                 })
                 return@launch
             }
-            for (a in addons) {
+            addons.forEachIndexed { idx, a ->
+                if (idx > 0) addonsListContainer.addView(cardDivider())
                 val row = LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(4), 0, dp(4))
+                    setPadding(0, dp(6), 0, dp(6))
                     addView(TextView(this@SettingsActivity).apply {
                         tag = "addon_row:${a.manifest.id}"
                         text = "${a.manifest.name} v${a.manifest.version}"
                         setTextColor(UiColors.TEXT_PRIMARY)
-                        textSize = 14f
+                        textSize = 13.5f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     addView(Button(this@SettingsActivity).apply {
                         tag = "addon_remove:${a.manifest.id}"
                         text = "Remove"
                         contentDescription = "Remove ${a.manifest.name}"
                         setTextColor(UiColors.ERROR)
-                        setBackgroundColor(Color.TRANSPARENT)
-                        textSize = 12.5f
+                        isAllCaps = false
+                        minimumHeight = dp(30)
+                        minHeight = dp(30)
+                        minimumWidth = 0
+                        minWidth = 0
+                        background = pressableBg(roundedBg(0x1FFF6B6B, 8, this@SettingsActivity), 8, this@SettingsActivity)
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(10), dp(3), dp(10), dp(3))
                         setOnClickListener {
                             app.repository.removeAddon(a.transportUrl)
                             renderAddonsList()
                         }
+                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                        marginStart = dp(8)
                     })
                 }
                 addonsListContainer.addView(row)
@@ -425,19 +514,21 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun sectionTitle(label: String): TextView = TextView(this).apply {
-        text = label
+    private fun sectionTitle(label: String): TextView = sectionHeader(this, label).apply {
         setTextColor(UiColors.ACCENT_LIGHT)
-        textSize = 13.5f
-        setTypeface(null, Typeface.BOLD)
-        setPadding(dp(4), dp(16), dp(4), dp(6))
+        setPadding(dp(4), dp(18), dp(4), dp(7))
     }
 
     private fun smallLabel(label: String): TextView = TextView(this).apply {
         text = label
         setTextColor(UiColors.TEXT_SECONDARY)
-        textSize = 12f
-        setPadding(0, dp(6), 0, dp(4))
+        textSize = 11.5f
+        setPadding(dp(2), dp(2), 0, dp(4))
+    }
+
+    private fun cardDivider(): View = View(this).apply {
+        setBackgroundColor(UiColors.BORDER_SUBTLE)
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
     }
 
     private fun styledInput(hintText: String, tagName: String): EditText = EditText(this).apply {
@@ -446,7 +537,7 @@ class SettingsActivity : Activity() {
         contentDescription = hintText
         setHintTextColor(UiColors.TEXT_MUTED)
         setTextColor(UiColors.TEXT_PRIMARY)
-        textSize = 14f
+        textSize = 13.5f
         isSingleLine = true
         background = roundedBg(UiColors.SURFACE_ELEVATED, 10, this@SettingsActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
         setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -457,10 +548,12 @@ class SettingsActivity : Activity() {
         text = label
         contentDescription = label
         setTextColor(Color.WHITE)
-        textSize = 14f
+        textSize = 13.5f
         setTypeface(null, Typeface.BOLD)
         isAllCaps = false
         background = accentButtonBg(this@SettingsActivity, 10)
+        minimumHeight = dp(42)
+        minHeight = dp(42)
         setPadding(dp(16), dp(8), dp(16), dp(8))
         setOnClickListener { onClick() }
     }
@@ -473,21 +566,62 @@ class SettingsActivity : Activity() {
         textSize = 13.5f
         setTypeface(null, Typeface.BOLD)
         isAllCaps = false
-        background = roundedBg(UiColors.SURFACE_ELEVATED, 10, this@SettingsActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
+        background = pressableBg(
+            roundedBg(UiColors.SURFACE_ELEVATED, 10, this@SettingsActivity, strokeColor = UiColors.BORDER, strokeDp = 1),
+            10,
+            this@SettingsActivity,
+        )
+        minimumHeight = dp(42)
+        minHeight = dp(42)
         setPadding(dp(14), dp(8), dp(14), dp(8))
         setOnClickListener { onClick() }
     }
 
-    private fun toggleRow(label: String, tagName: String, checked: Boolean, onChange: (Boolean) -> Unit): CheckBox =
-        CheckBox(this).apply {
+    private fun toggleRow(
+        title: String,
+        subtitle: String?,
+        tagName: String,
+        checked: Boolean,
+        onChange: (Boolean) -> Unit,
+    ): LinearLayout {
+        val sw = Switch(this).apply {
             tag = tagName
-            text = label
+            contentDescription = title
             isChecked = checked
-            setTextColor(UiColors.TEXT_PRIMARY)
-            textSize = 14f
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = ColorStateList(states, intArrayOf(UiColors.ACCENT_LIGHT, Color.parseColor("#B5B2C8")))
+            trackTintList = ColorStateList(states, intArrayOf(UiColors.ACCENT, Color.parseColor("#353152")))
             setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
         }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+            val textCol = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@SettingsActivity).apply {
+                    text = title
+                    setTextColor(UiColors.TEXT_PRIMARY)
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    includeFontPadding = false
+                })
+                if (!subtitle.isNullOrBlank()) {
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = subtitle
+                        setTextColor(UiColors.TEXT_MUTED)
+                        textSize = 12f
+                        setPadding(0, dp(3), 0, 0)
+                    })
+                }
+            }
+            addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(12)
+            })
+            addView(sw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            setOnClickListener { sw.toggle() }
+        }
+    }
 
     override fun onDestroy() {
         super.onDestroy()

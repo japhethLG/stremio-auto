@@ -13,20 +13,21 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.stremioauto.R
 import io.github.stremioauto.data.AddonStreams
 import io.github.stremioauto.data.MetaDetail
+import io.github.stremioauto.data.ParsedStreamCard
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.SeriesVideoRef
-import io.github.stremioauto.data.StreamBadgeKind
 import io.github.stremioauto.data.StreamBadgeParser
 import io.github.stremioauto.data.StreamItem
+import io.github.stremioauto.data.StreamSortMode
 import io.github.stremioauto.data.Video
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -49,12 +50,13 @@ class StreamsPage(
     private val episodeLabel: String? = video?.fullLabel()
 
     private sealed class Row {
-        data class Header(val title: String, val tagId: String) : Row()
+        data class Header(val title: String, val tagId: String, val count: Int? = null) : Row()
         data class Entry(
             val stream: StreamItem,
             val addonName: String,
             val addonId: String?,
             val index: Int,
+            val parsed: ParsedStreamCard,
             val isLastPlayed: Boolean = false,
             val serverReachable: Boolean = true,
         ) : Row()
@@ -69,6 +71,7 @@ class StreamsPage(
     private var serverReachable: Boolean = true
     private var filterTabs: List<AddonFilterTab> = emptyList()
     private var selectedAddonFilter: String = FILTER_ALL
+    private var selectedSortMode: StreamSortMode = StreamSortMode.DEFAULT
     private var lastErrors: List<Pair<String, String>> = emptyList()
     private var queriedAddonCount: Int = 0
     private val rows = mutableListOf<Row>()
@@ -82,24 +85,78 @@ class StreamsPage(
 
     private val titleView = TextView(ctx).apply {
         tag = "streams:title"
-        text = buildString {
-            append(meta.name.ifBlank { meta.id })
-            if (!episodeLabel.isNullOrBlank()) append(" · ").append(episodeLabel)
-        }
+        text = meta.name.ifBlank { meta.id }
         setTextColor(UiColors.TEXT_PRIMARY)
-        textSize = 15f * config.textScale
+        textSize = (if (config.isCar) 14f else 15.5f) * config.textScale
         setTypeface(null, Typeface.BOLD)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
+        includeFontPadding = false
     }
 
-    private val countBadge = pillBadge(ctx, "", UiColors.BADGE_VIOLET_BG, UiColors.BADGE_VIOLET_TEXT, textSizeSp = 10.5f * config.textScale).apply {
+    private val episodeSubView = TextView(ctx).apply {
+        text = episodeLabel.orEmpty()
+        setTextColor(UiColors.ACCENT_LIGHT)
+        textSize = 11.5f * config.textScale
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        includeFontPadding = false
+        setPadding(0, ctx.dp(2), 0, 0)
+        visibility = if (episodeLabel.isNullOrBlank()) View.GONE else View.VISIBLE
+    }
+
+    private val countBadge = pillBadge(
+        ctx = ctx,
+        label = "",
+        bgColor = UiColors.BADGE_VIOLET_BG,
+        textColor = UiColors.BADGE_VIOLET_TEXT,
+        textSizeSp = 10f * config.textScale,
+        radiusDp = 10,
+        padHDp = 8,
+        padVDp = 3,
+    ).apply {
         visibility = View.GONE
+    }
+
+    // Compact sort cycle pill shown inline in the Car topBar to preserve 800x480 vertical budget
+    private val carSortCycleBtn = TextView(ctx).apply {
+        tag = "streams:sort_cycle"
+        contentDescription = "Sort streams"
+        text = "Sort: ${selectedSortMode.label}"
+        setTextColor(UiColors.TEXT_PRIMARY)
+        textSize = 10.5f * config.textScale
+        typeface = Typeface.DEFAULT_BOLD
+        includeFontPadding = false
+        setSingleLine(true)
+        gravity = Gravity.CENTER
+        background = pressableBg(
+            roundedBg(UiColors.SURFACE_ELEVATED, 12, ctx, strokeColor = UiColors.BORDER, strokeDp = 1),
+            12,
+            ctx,
+        )
+        setPadding(ctx.dp(10), ctx.dp(5), ctx.dp(10), ctx.dp(5))
+        visibility = View.GONE
+        setOnClickListener {
+            val all = StreamSortMode.entries
+            selectedSortMode = all[(all.indexOf(selectedSortMode) + 1) % all.size]
+            text = "Sort: ${selectedSortMode.label}"
+            rebuildRows()
+        }
     }
 
     private val addonFiltersView = RecyclerView(ctx).apply {
         tag = "streams:addon_filters"
         contentDescription = "Filter streams by addon"
+        layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
+        clipToPadding = false
+        setPadding(ctx.dp(12), ctx.dp(0), ctx.dp(12), ctx.dp(if (config.isCar) 6 else 6))
+        visibility = View.GONE
+    }
+
+    // Dedicated sort bar shown on Phone portrait beneath addon filters
+    private val sortBarView = RecyclerView(ctx).apply {
+        tag = "streams:sort_bar"
+        contentDescription = "Sort streams"
         layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
         clipToPadding = false
         setPadding(ctx.dp(12), ctx.dp(0), ctx.dp(12), ctx.dp(8))
@@ -108,28 +165,49 @@ class StreamsPage(
 
     private val headerContainer = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(UiColors.SURFACE)
+        setBackgroundColor(0xCC121022.toInt())
         val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ctx.dp(14), ctx.dp(8), ctx.dp(14), ctx.dp(8))
-            addView(posterThumb, LinearLayout.LayoutParams(ctx.dp(28), ctx.dp(40)))
-            addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = ctx.dp(10)
-                marginEnd = ctx.dp(8)
-            })
+            val vPad = if (config.isCar) 6 else 10
+            setPadding(ctx.dp(14), ctx.dp(vPad), ctx.dp(14), ctx.dp(vPad))
+            val thumbW = ctx.dp(if (config.isCar) 24 else 32)
+            val thumbH = ctx.dp(if (config.isCar) 34 else 46)
+            addView(posterThumb, LinearLayout.LayoutParams(thumbW, thumbH))
+            addView(
+                LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(titleView)
+                    addView(episodeSubView)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = ctx.dp(10)
+                    marginEnd = ctx.dp(8)
+                },
+            )
+            if (config.isCar) {
+                addView(
+                    carSortCycleBtn,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = ctx.dp(6)
+                    },
+                )
+            }
             addView(countBadge)
         }
         addView(topBar)
         addView(addonFiltersView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(View(ctx).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(1)))
+        if (!config.isCar) {
+            addView(sortBarView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        addView(View(ctx).apply { setBackgroundColor(UiColors.BORDER_SUBTLE) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(1)))
     }
 
     private val listView = RecyclerView(ctx).apply {
         tag = "streams:list"
         layoutManager = LinearLayoutManager(ctx)
         clipToPadding = false
-        setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(12), ctx.dp(16))
+        setPadding(ctx.dp(12), ctx.dp(if (config.isCar) 4 else 8), ctx.dp(12), ctx.dp(20))
     }
 
     private val loadingOverlay = makeLoadingView(ctx, "Finding streams…")
@@ -151,18 +229,20 @@ class StreamsPage(
 
     override val view: View = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(UiColors.BG)
+        background = appBackground(ctx)
         tag = "page:streams"
         addView(headerContainer)
         addView(contentFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     private val filterAdapter = FilterAdapter()
+    private val sortAdapter = SortAdapter()
     private val adapter = Adapter()
 
     init {
         loadPoster(posterThumb, meta.poster, imageLoader)
         addonFiltersView.adapter = filterAdapter
+        sortBarView.adapter = sortAdapter
         listView.adapter = adapter
         load()
     }
@@ -179,8 +259,16 @@ class StreamsPage(
             val base = if (totalCount == 1) "1 stream" else "$totalCount streams"
             countBadge.text = if (pendingCount > 0) "$base · checking…" else base
             countBadge.visibility = View.VISIBLE
+            if (config.isCar) {
+                carSortCycleBtn.visibility = if (totalCount > 1) View.VISIBLE else View.GONE
+            } else {
+                sortBarView.visibility = if (totalCount > 1) View.VISIBLE else View.GONE
+                sortAdapter.notifyDataSetChanged()
+            }
         } else {
             countBadge.visibility = View.GONE
+            carSortCycleBtn.visibility = View.GONE
+            sortBarView.visibility = View.GONE
         }
 
         if (groups.size >= 2) {
@@ -205,6 +293,8 @@ class StreamsPage(
         queriedAddonCount = 0
         serverReachable = true
         selectedAddonFilter = FILTER_ALL
+        selectedSortMode = StreamSortMode.DEFAULT
+        carSortCycleBtn.text = "Sort: ${selectedSortMode.label}"
         loadingOverlay.visibility = View.VISIBLE
         listView.visibility = View.GONE
         emptyText.visibility = View.GONE
@@ -278,13 +368,15 @@ class StreamsPage(
             val remembered = repo.progress.get(videoId)
             val rememberedStream = remembered?.streamJson?.let { StreamItem.fromRawJson(it) }
             if (rememberedStream != null) {
+                val rememberedAddon = remembered.addonName ?: "Saved stream"
                 rows.add(Row.Header("Last played", "last_played"))
                 rows.add(
                     Row.Entry(
                         stream = rememberedStream,
-                        addonName = remembered.addonName ?: "Saved stream",
+                        addonName = rememberedAddon,
                         addonId = null,
                         index = -1,
+                        parsed = StreamBadgeParser.parseCard(rememberedStream, rememberedAddon, serverReachable),
                         isLastPlayed = true,
                         serverReachable = serverReachable,
                     ),
@@ -292,27 +384,64 @@ class StreamsPage(
             }
         }
 
-        var globalIndex = 0
-        for (group in loadedGroups) {
-            val includeGroup = selectedAddonFilter == FILTER_ALL || group.addon.manifest.id == selectedAddonFilter
-            if (includeGroup) {
-                rows.add(Row.Header(group.addon.manifest.name, "addon_header:${group.addon.manifest.id}"))
-            }
-            for (stream in group.streams) {
-                val idx = globalIndex++
+        if (selectedSortMode == StreamSortMode.DEFAULT) {
+            var globalIndex = 0
+            for (group in loadedGroups) {
+                val includeGroup = selectedAddonFilter == FILTER_ALL || group.addon.manifest.id == selectedAddonFilter
                 if (includeGroup) {
                     rows.add(
-                        Row.Entry(
-                            stream = stream,
-                            addonName = group.addon.manifest.name,
-                            addonId = group.addon.manifest.id,
-                            index = idx,
-                            serverReachable = serverReachable,
+                        Row.Header(
+                            title = group.addon.manifest.name,
+                            tagId = "addon_header:${group.addon.manifest.id}",
+                            count = group.streams.size,
                         ),
                     )
                 }
+                for (stream in group.streams) {
+                    val idx = globalIndex++
+                    if (includeGroup) {
+                        rows.add(
+                            Row.Entry(
+                                stream = stream,
+                                addonName = group.addon.manifest.name,
+                                addonId = group.addon.manifest.id,
+                                index = idx,
+                                parsed = StreamBadgeParser.parseCard(stream, group.addon.manifest.name, serverReachable),
+                                serverReachable = serverReachable,
+                            ),
+                        )
+                    }
+                }
+            }
+        } else {
+            val allEntries = mutableListOf<Row.Entry>()
+            var globalIndex = 0
+            for (group in loadedGroups) {
+                val includeGroup = selectedAddonFilter == FILTER_ALL || group.addon.manifest.id == selectedAddonFilter
+                for (stream in group.streams) {
+                    val idx = globalIndex++
+                    if (includeGroup) {
+                        allEntries.add(
+                            Row.Entry(
+                                stream = stream,
+                                addonName = group.addon.manifest.name,
+                                addonId = group.addon.manifest.id,
+                                index = idx,
+                                parsed = StreamBadgeParser.parseCard(stream, group.addon.manifest.name, serverReachable),
+                                serverReachable = serverReachable,
+                            ),
+                        )
+                    }
+                }
+            }
+            val cmp = StreamBadgeParser.sortComparator(selectedSortMode)
+            allEntries.sortWith { a, b -> cmp.compare(a.parsed, b.parsed) }
+            if (allEntries.isNotEmpty()) {
+                rows.add(Row.Header("Sorted by ${selectedSortMode.label}", "sort_header:${selectedSortMode.id}", allEntries.size))
+                rows.addAll(allEntries)
             }
         }
+
         adapter.notifyDataSetChanged()
         if (resetScroll) listView.scrollToPosition(0)
     }
@@ -367,8 +496,8 @@ class StreamsPage(
                 includeFontPadding = false
                 setSingleLine(true)
                 gravity = Gravity.CENTER
-                minHeight = ctx.dp(if (config.isCar) 30 else 28)
-                setPadding(ctx.dp(11), ctx.dp(4), ctx.dp(11), ctx.dp(4))
+                minHeight = ctx.dp(if (config.isCar) 28 else 30)
+                setPadding(ctx.dp(12), ctx.dp(4), ctx.dp(12), ctx.dp(4))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
@@ -387,11 +516,63 @@ class StreamsPage(
             holder.tv.background = if (selected) {
                 accentButtonBg(ctx, 16)
             } else {
-                roundedBg(UiColors.SURFACE_ELEVATED, 16, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
+                pressableBg(
+                    roundedBg(UiColors.SURFACE_ELEVATED, 16, ctx, strokeColor = UiColors.BORDER_SUBTLE, strokeDp = 1),
+                    16,
+                    ctx,
+                )
             }
             holder.tv.setOnClickListener {
                 if (selectedAddonFilter == tab.id) return@setOnClickListener
                 selectedAddonFilter = tab.id
+                notifyDataSetChanged()
+                rebuildRows()
+            }
+        }
+    }
+
+    private inner class SortAdapter : RecyclerView.Adapter<FilterVH>() {
+        private val modes = StreamSortMode.entries
+        override fun getItemCount(): Int = modes.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FilterVH {
+            val tv = TextView(ctx).apply {
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                includeFontPadding = false
+                setSingleLine(true)
+                gravity = Gravity.CENTER
+                minHeight = ctx.dp(26)
+                setPadding(ctx.dp(11), ctx.dp(3), ctx.dp(11), ctx.dp(3))
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.WRAP_CONTENT,
+                    RecyclerView.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = ctx.dp(6) }
+            }
+            return FilterVH(tv)
+        }
+
+        override fun onBindViewHolder(holder: FilterVH, position: Int) {
+            val mode = modes[position]
+            val selected = mode == selectedSortMode
+            holder.tv.text = if (position == 0) "Sort: ${mode.label}" else mode.label
+            holder.tv.tag = "streams_sort:${mode.id}"
+            holder.tv.contentDescription = "Sort by ${mode.label}"
+            holder.tv.setTextColor(if (selected) UiColors.ACCENT_LIGHT else UiColors.TEXT_MUTED)
+            holder.tv.background = pressableBg(
+                roundedBg(
+                    fillColor = if (selected) UiColors.BADGE_VIOLET_BG else Color.TRANSPARENT,
+                    radiusDp = 13,
+                    context = ctx,
+                    strokeColor = if (selected) UiColors.ACCENT else UiColors.BORDER_SUBTLE,
+                    strokeDp = 1,
+                ),
+                13,
+                ctx,
+            )
+            holder.tv.setOnClickListener {
+                if (selectedSortMode == mode) return@setOnClickListener
+                selectedSortMode = mode
                 notifyDataSetChanged()
                 rebuildRows()
             }
@@ -409,79 +590,148 @@ class StreamsPage(
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             return if (viewType == 0) {
+                val container = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    val topPad = if (config.isCar) 4 else 10
+                    val botPad = if (config.isCar) 3 else 6
+                    setPadding(ctx.dp(2), ctx.dp(topPad), ctx.dp(2), ctx.dp(botPad))
+                    layoutParams = RecyclerView.LayoutParams(
+                        RecyclerView.LayoutParams.MATCH_PARENT,
+                        RecyclerView.LayoutParams.WRAP_CONTENT,
+                    )
+                }
+                val dot = View(ctx).apply {
+                    background = roundedBg(UiColors.ACCENT, 3, ctx)
+                }
                 val tv = TextView(ctx).apply {
                     setTextColor(UiColors.ACCENT_LIGHT)
-                    textSize = 12.5f * config.textScale
+                    textSize = (if (config.isCar) 11.5f else 12f) * config.textScale
+                    letterSpacing = 0.04f
                     setTypeface(null, Typeface.BOLD)
-                    setPadding(ctx.dp(4), ctx.dp(8), ctx.dp(4), ctx.dp(4))
+                    includeFontPadding = false
                 }
-                HeaderVH(tv)
+                val countTv = TextView(ctx).apply {
+                    setTextColor(UiColors.TEXT_MUTED)
+                    textSize = 11f * config.textScale
+                    includeFontPadding = false
+                    setPadding(ctx.dp(6), 0, 0, 0)
+                }
+                container.addView(dot, LinearLayout.LayoutParams(ctx.dp(6), ctx.dp(6)).apply { marginEnd = ctx.dp(7) })
+                container.addView(tv)
+                container.addView(countTv)
+                HeaderVH(container, tv, countTv)
             } else {
                 val root = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = cardBg(ctx, radiusDp = 10)
-                    minimumHeight = ctx.dp(config.minTouchDp)
-                    setPadding(ctx.dp(0), ctx.dp(0), ctx.dp(10), ctx.dp(0))
+                    background = cardBg(ctx, radiusDp = 12)
+                    minimumHeight = ctx.dp(if (config.isCar) 52 else 68)
+                    val vPad = if (config.isCar) 5 else 10
+                    val hPad = if (config.isCar) 8 else 10
+                    setPadding(ctx.dp(hPad), ctx.dp(vPad), ctx.dp(hPad), ctx.dp(vPad))
                     layoutParams = RecyclerView.LayoutParams(
                         RecyclerView.LayoutParams.MATCH_PARENT,
                         RecyclerView.LayoutParams.WRAP_CONTENT,
-                    ).apply { bottomMargin = ctx.dp(5) }
+                    ).apply { bottomMargin = ctx.dp(if (config.isCar) 5 else 8) }
                 }
-                val accentBar = View(ctx).apply {
-                    background = roundedBg(UiColors.ACCENT, 2, ctx)
-                }
-                val inner = LinearLayout(ctx).apply {
+
+                // Left Zone: Quality / Play visual badge box
+                val qualityBox = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(0), ctx.dp(6))
+                    gravity = Gravity.CENTER
+                    setPadding(ctx.dp(4), ctx.dp(3), ctx.dp(4), ctx.dp(3))
                 }
-                val topLine = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val nameTv = TextView(ctx).apply {
-                    setTextColor(UiColors.TEXT_PRIMARY)
-                    textSize = 13f * config.textScale
-                    setTypeface(null, Typeface.BOLD)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                }
-                val pillsRow = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(ctx.dp(6), 0, 0, 0)
-                }
-                val badgeTv = TextView(ctx).apply {
-                    textSize = 9.5f * config.textScale
-                    typeface = Typeface.DEFAULT_BOLD
-                    includeFontPadding = false
-                    setPadding(ctx.dp(7), ctx.dp(3), ctx.dp(7), ctx.dp(3))
+                val qualityPlayIcon = ImageView(ctx).apply {
+                    setImageResource(R.drawable.ic_play_arrow)
                     visibility = View.GONE
                 }
-                topLine.addView(nameTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                topLine.addView(pillsRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                topLine.addView(badgeTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = ctx.dp(5)
-                })
-
-                val detailTv = TextView(ctx).apply {
-                    setTextColor(UiColors.TEXT_SECONDARY)
-                    textSize = 11f * config.textScale
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
+                val qualityMainTv = TextView(ctx).apply {
+                    textSize = (if (config.isCar) 12f else 13.5f) * config.textScale
+                    setTypeface(null, Typeface.BOLD)
+                    includeFontPadding = false
+                    setSingleLine(true)
+                    gravity = Gravity.CENTER
+                }
+                val qualitySubTv = TextView(ctx).apply {
+                    textSize = (if (config.isCar) 8.5f else 9f) * config.textScale
+                    setTypeface(null, Typeface.BOLD)
+                    includeFontPadding = false
+                    setSingleLine(true)
+                    gravity = Gravity.CENTER
                     setPadding(0, ctx.dp(2), 0, 0)
                 }
+                qualityBox.addView(qualityPlayIcon, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)))
+                qualityBox.addView(qualityMainTv)
+                qualityBox.addView(qualitySubTv)
 
-                inner.addView(topLine)
-                inner.addView(detailTv)
+                // Right Zone: Structured Title + Spec/Metrics strip + Optional Clean Subtitle
+                val contentCol = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(ctx.dp(10), 0, ctx.dp(if (config.isCar) 2 else 8), 0)
+                }
 
-                root.addView(accentBar, LinearLayout.LayoutParams(ctx.dp(4), LinearLayout.LayoutParams.MATCH_PARENT).apply {
-                    topMargin = ctx.dp(6)
-                    bottomMargin = ctx.dp(6)
-                    marginStart = ctx.dp(4)
-                })
-                root.addView(inner, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                EntryVH(root, accentBar, nameTv, detailTv, badgeTv, pillsRow)
+                val nameTv = TextView(ctx).apply {
+                    setTextColor(UiColors.TEXT_PRIMARY)
+                    textSize = (if (config.isCar) 12.5f else 13.5f) * config.textScale
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = if (config.isCar) 1 else 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    includeFontPadding = false
+                }
+
+                val metaStrip = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, ctx.dp(if (config.isCar) 3 else 5), 0, 0)
+                }
+
+                val detailTv = TextView(ctx).apply {
+                    setTextColor(UiColors.TEXT_MUTED)
+                    textSize = (if (config.isCar) 10f else 11.5f) * config.textScale
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    includeFontPadding = false
+                    setPadding(0, ctx.dp(if (config.isCar) 2 else 4), 0, 0)
+                }
+
+                contentCol.addView(nameTv)
+                contentCol.addView(metaStrip)
+                contentCol.addView(detailTv)
+
+                val boxW = ctx.dp(if (config.isCar) 58 else 64)
+                val boxH = ctx.dp(if (config.isCar) 42 else 48)
+                root.addView(qualityBox, LinearLayout.LayoutParams(boxW, boxH))
+                root.addView(contentCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+                var playDot: FrameLayout? = null
+                var playDotIcon: ImageView? = null
+                if (!config.isCar) {
+                    val icon = ImageView(ctx).apply {
+                        setImageResource(R.drawable.ic_play_arrow)
+                        setColorFilter(UiColors.PLAY_GREEN_START)
+                    }
+                    val dot = FrameLayout(ctx).apply {
+                        background = roundedBg(0x2222B365, 16, ctx, strokeColor = 0x4422B365, strokeDp = 1)
+                        addView(icon, FrameLayout.LayoutParams(ctx.dp(16), ctx.dp(16), Gravity.CENTER))
+                    }
+                    root.addView(dot, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)))
+                    playDot = dot
+                    playDotIcon = icon
+                }
+
+                EntryVH(
+                    root = root,
+                    qualityBox = qualityBox,
+                    qualityPlayIcon = qualityPlayIcon,
+                    qualityMainTv = qualityMainTv,
+                    qualitySubTv = qualitySubTv,
+                    nameTv = nameTv,
+                    metaStrip = metaStrip,
+                    detailTv = detailTv,
+                    playDot = playDot,
+                    playDotIcon = playDotIcon,
+                )
             }
         }
 
@@ -489,75 +739,148 @@ class StreamsPage(
             when (val row = rows[position]) {
                 is Row.Header -> {
                     val vh = holder as HeaderVH
-                    vh.tv.text = row.title
+                    vh.tv.text = row.title.uppercase()
                     vh.tv.tag = row.tagId
                     vh.tv.contentDescription = row.title
+                    if (row.count != null) {
+                        vh.countTv.text = "· ${row.count}"
+                        vh.countTv.visibility = View.VISIBLE
+                    } else {
+                        vh.countTv.visibility = View.GONE
+                    }
                 }
                 is Row.Entry -> {
                     val vh = holder as EntryVH
+                    val p = row.parsed
                     vh.root.tag = if (row.isLastPlayed) "stream:last_played" else "stream:${row.index}"
                     vh.root.contentDescription = "${row.stream.displayName} ${row.stream.displayDetail}".trim()
-                    vh.nameTv.text = row.stream.displayName
-                    val detail = row.stream.displayDetail
-                    vh.detailTv.text = detail
-                    vh.detailTv.visibility = if (detail.isBlank()) View.GONE else View.VISIBLE
+                    vh.root.alpha = if (p.isOfflineTorrent) 0.55f else 1.0f
 
-                    val barColor = when {
-                        row.stream.isTorrent && !row.serverReachable -> UiColors.BADGE_AMBER_TEXT
-                        row.stream.isTorrent -> UiColors.BADGE_CYAN_TEXT
-                        row.isLastPlayed -> UiColors.ACCENT_LIGHT
-                        else -> UiColors.BADGE_GREEN_TEXT
+                    // 1. Style left Quality / Play box
+                    val (qBg, qFg, qStroke) = when {
+                        p.isOfflineTorrent -> Triple(UiColors.WARNING_BG, UiColors.WARNING_TEXT, 0x55FFB84D)
+                        p.resolution == "4K" -> Triple(UiColors.BADGE_GOLD_BG, UiColors.BADGE_GOLD_TEXT, 0x55FFD452)
+                        p.resolution == "1080p" -> Triple(UiColors.BADGE_CYAN_BG, UiColors.BADGE_CYAN_TEXT, 0x445CE1F5)
+                        p.resolution == "720p" -> Triple(UiColors.BADGE_VIOLET_BG, UiColors.BADGE_VIOLET_TEXT, 0x44C7B3FF)
+                        p.resolution == "480p" -> Triple(UiColors.BADGE_NEUTRAL_BG, UiColors.TEXT_SECONDARY, UiColors.BORDER)
+                        row.stream.isTorrent || p.sourceLabel == "Proxy" -> Triple(UiColors.BADGE_CYAN_BG, UiColors.BADGE_CYAN_TEXT, 0x445CE1F5)
+                        else -> Triple(UiColors.BADGE_GREEN_BG, UiColors.BADGE_GREEN_TEXT, 0x445CE697)
                     }
-                    vh.accentBar.background = roundedBg(barColor, 2, ctx)
+                    vh.qualityBox.background = roundedBg(qBg, 10, ctx, strokeColor = qStroke, strokeDp = 1)
+                    if (p.resolution != null) {
+                        vh.qualityPlayIcon.visibility = View.GONE
+                        vh.qualityMainTv.visibility = View.VISIBLE
+                        vh.qualityMainTv.text = p.resolution
+                        vh.qualityMainTv.setTextColor(qFg)
+                    } else {
+                        vh.qualityMainTv.visibility = View.GONE
+                        vh.qualityPlayIcon.visibility = View.VISIBLE
+                        vh.qualityPlayIcon.setColorFilter(qFg)
+                    }
 
+                    val subBadgeText = when {
+                        p.isOfflineTorrent -> "OFFLINE"
+                        p.hdr != null -> p.hdr
+                        p.debridTag != null -> p.debridTag
+                        row.stream.isTorrent -> "P2P"
+                        p.sourceLabel == "Proxy" -> "PROXY"
+                        else -> "DIRECT"
+                    }
+                    vh.qualitySubTv.text = subBadgeText
+                    vh.qualitySubTv.setTextColor(if (p.hdr != null) UiColors.BADGE_HDR_TEXT else qFg)
+                    vh.qualitySubTv.alpha = if (p.hdr != null) 1f else 0.85f
+
+                    // 2. Clean title & optional subtitle
+                    vh.nameTv.text = p.cleanTitle
+                    val showSub = !p.cleanSubtitle.isNullOrBlank() && (!config.isCar || p.seeders == null && p.sizeLabel == null)
+                    if (showSub) {
+                        vh.detailTv.text = p.cleanSubtitle
+                        vh.detailTv.visibility = View.VISIBLE
+                    } else {
+                        vh.detailTv.visibility = View.GONE
+                    }
+
+                    // 3. Structured spec & metrics strip
+                    vh.metaStrip.removeAllViews()
+                    val pillSize = (if (config.isCar) 9f else 10f) * config.textScale
+                    fun addChip(label: String, bg: Int, fg: Int, chipTag: String? = null) {
+                        val tv = pillBadge(
+                            ctx = ctx,
+                            label = label,
+                            bgColor = bg,
+                            textColor = fg,
+                            textSizeSp = pillSize,
+                            radiusDp = 6,
+                            padHDp = 6,
+                            padVDp = 2,
+                        )
+                        if (chipTag != null) tv.tag = chipTag
+                        vh.metaStrip.addView(
+                            tv,
+                            LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                            ).apply { marginEnd = ctx.dp(5) },
+                        )
+                    }
+
+                    // Torrent / Source pill (preserving torrent_badge:<index> for E2E)
                     if (row.stream.isTorrent) {
-                        vh.badgeTv.visibility = View.VISIBLE
-                        vh.badgeTv.tag = "torrent_badge:${row.index}"
                         if (row.serverReachable) {
-                            vh.badgeTv.text = "P2P · Built-in"
-                            vh.badgeTv.setTextColor(UiColors.BADGE_CYAN_TEXT)
-                            vh.badgeTv.background = roundedBg(UiColors.BADGE_CYAN_BG, 8, ctx)
-                            vh.root.alpha = 1.0f
+                            val label = if (config.isCar) "P2P" else "P2P · Built-in"
+                            addChip(label, UiColors.BADGE_CYAN_BG, UiColors.BADGE_CYAN_TEXT, "torrent_badge:${row.index}")
                         } else {
-                            vh.badgeTv.text = "Needs streaming server"
-                            vh.badgeTv.setTextColor(UiColors.WARNING_TEXT)
-                            vh.badgeTv.background = roundedBg(UiColors.WARNING_BG, 8, ctx)
-                            vh.root.alpha = 0.55f
+                            addChip("Server offline", UiColors.WARNING_BG, UiColors.WARNING_TEXT, "torrent_badge:${row.index}")
                         }
+                    } else if (p.debridTag != null) {
+                        addChip("⚡ ${p.debridTag}", UiColors.BADGE_GREEN_BG, UiColors.BADGE_GREEN_TEXT)
+                    } else if (p.sourceLabel == "Proxy") {
+                        addChip("Proxy", UiColors.BADGE_CYAN_BG, UiColors.BADGE_CYAN_TEXT)
                     } else {
-                        vh.badgeTv.visibility = View.GONE
-                        vh.badgeTv.tag = null
-                        vh.root.alpha = 1.0f
+                        addChip("Direct", UiColors.BADGE_GREEN_BG, UiColors.BADGE_GREEN_TEXT)
                     }
 
-                    vh.pillsRow.removeAllViews()
-                    val parsed = StreamBadgeParser.parse(row.stream, row.serverReachable)
-                        .filterNot { row.stream.isTorrent && (it.kind == StreamBadgeKind.SOURCE || it.kind == StreamBadgeKind.WARNING) }
-                    if (parsed.isNotEmpty()) {
-                        vh.pillsRow.visibility = View.VISIBLE
-                        parsed.forEach { badge ->
-                            val (bg, fg) = when (badge.kind) {
-                                StreamBadgeKind.RESOLUTION -> if (badge.label == "4K") {
-                                    UiColors.BADGE_GOLD_BG to UiColors.BADGE_GOLD_TEXT
-                                } else {
-                                    UiColors.BADGE_CYAN_BG to UiColors.BADGE_CYAN_TEXT
-                                }
-                                StreamBadgeKind.HDR -> UiColors.BADGE_CYAN_BG to UiColors.BADGE_CYAN_TEXT
-                                StreamBadgeKind.CODEC, StreamBadgeKind.AUDIO -> UiColors.BADGE_VIOLET_BG to UiColors.BADGE_VIOLET_TEXT
-                                StreamBadgeKind.SIZE, StreamBadgeKind.SEEDERS -> UiColors.BADGE_AMBER_BG to UiColors.BADGE_AMBER_TEXT
-                                StreamBadgeKind.SOURCE -> UiColors.BADGE_GREEN_BG to UiColors.BADGE_GREEN_TEXT
-                                StreamBadgeKind.WARNING -> UiColors.WARNING_BG to UiColors.WARNING_TEXT
-                            }
-                            val tv = pillBadge(ctx, badge.label, bg, fg, textSizeSp = 9.5f * config.textScale)
-                            vh.pillsRow.addView(
-                                tv,
-                                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                                    marginEnd = ctx.dp(5)
-                                },
-                            )
+                    // Seeders (clean green dot instead of emoji)
+                    p.seeders?.let { seeds ->
+                        val (sBg, sFg) = if (seeds >= 10) {
+                            UiColors.BADGE_GREEN_BG to UiColors.BADGE_GREEN_TEXT
+                        } else {
+                            UiColors.BADGE_AMBER_BG to UiColors.BADGE_AMBER_TEXT
                         }
-                    } else {
-                        vh.pillsRow.visibility = View.GONE
+                        addChip("● $seeds", sBg, sFg)
+                    }
+
+                    // Size
+                    p.sizeLabel?.let { size ->
+                        addChip(size, UiColors.BADGE_NEUTRAL_BG, UiColors.BADGE_NEUTRAL_TEXT)
+                    }
+
+                    // Codec & Audio (cap total chips cleanly)
+                    p.codec?.let { codec ->
+                        if (vh.metaStrip.childCount < 5) {
+                            addChip(codec, UiColors.BADGE_VIOLET_BG, UiColors.BADGE_VIOLET_TEXT)
+                        }
+                    }
+                    p.audio?.let { audio ->
+                        if (vh.metaStrip.childCount < 5) {
+                            addChip(audio, UiColors.BADGE_VIOLET_BG, UiColors.BADGE_VIOLET_TEXT)
+                        }
+                    }
+                    p.origin?.let { origin ->
+                        if (vh.metaStrip.childCount < 5) {
+                            addChip(origin, UiColors.SURFACE_ALT, UiColors.TEXT_SECONDARY)
+                        }
+                    }
+
+                    // Phone right play affordance tint
+                    vh.playDot?.let { dot ->
+                        if (p.isOfflineTorrent) {
+                            dot.background = roundedBg(UiColors.WARNING_BG, 16, ctx, strokeColor = 0x44FFB84D, strokeDp = 1)
+                            vh.playDotIcon?.setColorFilter(UiColors.WARNING_TEXT)
+                        } else {
+                            dot.background = roundedBg(0x2222B365, 16, ctx, strokeColor = 0x4422B365, strokeDp = 1)
+                            vh.playDotIcon?.setColorFilter(UiColors.PLAY_GREEN_START)
+                        }
                     }
 
                     vh.root.setOnClickListener { pickStream(row) }
@@ -566,14 +889,23 @@ class StreamsPage(
         }
     }
 
-    private class HeaderVH(val tv: TextView) : RecyclerView.ViewHolder(tv)
+    private class HeaderVH(
+        val container: LinearLayout,
+        val tv: TextView,
+        val countTv: TextView,
+    ) : RecyclerView.ViewHolder(container)
+
     private class EntryVH(
         val root: LinearLayout,
-        val accentBar: View,
+        val qualityBox: LinearLayout,
+        val qualityPlayIcon: ImageView,
+        val qualityMainTv: TextView,
+        val qualitySubTv: TextView,
         val nameTv: TextView,
+        val metaStrip: LinearLayout,
         val detailTv: TextView,
-        val badgeTv: TextView,
-        val pillsRow: LinearLayout,
+        val playDot: FrameLayout?,
+        val playDotIcon: ImageView?,
     ) : RecyclerView.ViewHolder(root)
 
     companion object {

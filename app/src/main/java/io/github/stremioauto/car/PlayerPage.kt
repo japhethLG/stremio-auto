@@ -41,6 +41,8 @@ import io.github.stremioauto.ui.accentButtonBg
 import io.github.stremioauto.ui.cardBg
 import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.gradientBg
+import io.github.stremioauto.ui.playButtonBg
+import io.github.stremioauto.ui.pressableBg
 import io.github.stremioauto.ui.roundedBg
 import io.github.stremioauto.ui.styleSeekBar
 import kotlinx.coroutines.CancellationException
@@ -126,7 +128,11 @@ class PlayerPage(
         contentDescription = ctx.getString(R.string.back)
         setImageResource(R.drawable.ic_arrow_back)
         setColorFilter(Color.WHITE)
-        background = roundedBg(0x991E1B33.toInt(), 22, ctx, strokeColor = 0x44FFFFFF, strokeDp = 1)
+        background = pressableBg(
+            roundedBg(0xCC121022.toInt(), 22, ctx, strokeColor = 0x38FFFFFF, strokeDp = 1),
+            22,
+            ctx,
+        )
         minimumWidth = ctx.dp(44)
         minimumHeight = ctx.dp(44)
         setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), ctx.dp(10))
@@ -143,7 +149,7 @@ class PlayerPage(
         contentDescription = "Play or pause"
         tag = "player:playpause"
         setColorFilter(Color.WHITE)
-        background = accentButtonBg(ctx, 35)
+        background = playButtonBg(ctx, 34)
         minimumWidth = ctx.dp(68)
         minimumHeight = ctx.dp(68)
         setPadding(ctx.dp(16), ctx.dp(16), ctx.dp(16), ctx.dp(16))
@@ -269,40 +275,47 @@ class PlayerPage(
         }
         addView(middleSpacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Bottom cinema gradient scrim bar with SeekBar + Quick Action pills
+        // Bottom floating glass control dock over cinema scrim
         val bottomBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientBg(
-                colors = intArrayOf(0x0006050B, 0xAA06050B.toInt(), 0xF006050B.toInt()),
+                colors = intArrayOf(0x0006050B, 0x8806050B.toInt(), 0xD906050B.toInt()),
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM,
             )
-            setPadding(ctx.dp(20), ctx.dp(18), ctx.dp(20), ctx.dp(14))
+            setPadding(ctx.dp(16), ctx.dp(14), ctx.dp(16), ctx.dp(12))
 
-            val seekRow = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(posTv)
-                addView(seekBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = ctx.dp(10)
-                    marginEnd = ctx.dp(10)
-                })
-                addView(durTv)
-            }
-            addView(seekRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            val glassDock = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(0xD9121022.toInt(), 18, ctx, strokeColor = 0x26FFFFFF, strokeDp = 1)
+                setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(10))
 
-            val quickRow = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, ctx.dp(8), 0, 0)
-                addView(tracksBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = ctx.dp(10)
-                })
-                addView(speedBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = ctx.dp(10)
-                })
-                addView(aspectBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                val seekRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(posTv)
+                    addView(seekBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = ctx.dp(10)
+                        marginEnd = ctx.dp(10)
+                    })
+                    addView(durTv)
+                }
+                addView(seekRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+                val quickRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, ctx.dp(8), 0, 0)
+                    addView(tracksBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = ctx.dp(10)
+                    })
+                    addView(speedBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = ctx.dp(10)
+                    })
+                    addView(aspectBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                }
+                addView(quickRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
-            addView(quickRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(glassDock, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         addView(bottomBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
@@ -337,8 +350,8 @@ class PlayerPage(
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
-            background = roundedBg(0xF512101F.toInt(), 16, ctx, strokeColor = UiColors.BORDER_ACCENT, strokeDp = 1)
-            setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(14))
+            background = roundedBg(0xF5110F22.toInt(), 20, ctx, strokeColor = 0x33FFFFFF, strokeDp = 1)
+            setPadding(ctx.dp(20), ctx.dp(16), ctx.dp(20), ctx.dp(16))
 
             val header = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -422,7 +435,7 @@ class PlayerPage(
         contentDescription = "Next episode countdown"
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        background = roundedBg(0xF0151324.toInt(), 16, ctx, strokeColor = UiColors.ACCENT, strokeDp = 2)
+        background = roundedBg(0xF0121022.toInt(), 18, ctx, strokeColor = UiColors.BORDER_ACCENT, strokeDp = 1)
         setPadding(ctx.dp(28), ctx.dp(20), ctx.dp(28), ctx.dp(20))
         visibility = View.GONE
         addView(countdownTitleTv)
@@ -941,7 +954,11 @@ class PlayerPage(
             contentDescription = desc
             tag = tagName
             setColorFilter(Color.WHITE)
-            background = roundedBg(0xCC1E1B33.toInt(), 28, ctx, strokeColor = 0x55FFFFFF, strokeDp = 1)
+            background = pressableBg(
+                roundedBg(0xCC121022.toInt(), 28, ctx, strokeColor = 0x38FFFFFF, strokeDp = 1),
+                28,
+                ctx,
+            )
             minimumWidth = ctx.dp(54)
             minimumHeight = ctx.dp(54)
             setPadding(ctx.dp(12), ctx.dp(12), ctx.dp(12), ctx.dp(12))
@@ -959,8 +976,12 @@ class PlayerPage(
         contentDescription = label
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = roundedBg(0xCC1E1B33.toInt(), 18, ctx, strokeColor = 0x55B8A1FF, strokeDp = 1)
-        minimumHeight = ctx.dp(38)
+        background = pressableBg(
+            roundedBg(0xB31D1A33.toInt(), 16, ctx, strokeColor = 0x33FFFFFF, strokeDp = 1),
+            16,
+            ctx,
+        )
+        minimumHeight = ctx.dp(36)
         setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(14), ctx.dp(6))
         addView(ImageView(ctx).apply {
             setImageResource(iconRes)

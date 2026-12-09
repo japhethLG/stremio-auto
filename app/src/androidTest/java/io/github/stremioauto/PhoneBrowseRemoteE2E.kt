@@ -68,6 +68,7 @@ class PhoneBrowseRemoteE2E {
                 }
                 ok
             }
+            E2E.phoneShot("phone-detail")
             scenario.onActivity { act ->
                 E2E.findByTag(act.window.decorView, "detail:watch")!!.performClick()
             }
@@ -75,10 +76,13 @@ class PhoneBrowseRemoteE2E {
             E2E.waitUntil(desc = "stream:0 visible on phone", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
-                    ok = E2E.findByTag(act.window.decorView, "stream:0") != null
+                    val list = E2E.findByTag(act.window.decorView, "streams:list")
+                    ok = list?.visibility == View.VISIBLE && E2E.findByTag(act.window.decorView, "stream:0") != null
                 }
                 ok
             }
+            Thread.sleep(250)
+            E2E.phoneShot("phone-streams")
             scenario.onActivity { act ->
                 E2E.findByTag(act.window.decorView, "stream:0")!!.performClick()
             }

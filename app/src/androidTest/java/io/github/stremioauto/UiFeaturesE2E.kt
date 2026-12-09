@@ -98,10 +98,12 @@ class UiFeaturesE2E {
                 var ok = false
                 scenario.onActivity { act ->
                     ok = E2E.findByTag(act.window.decorView, "nav:discover") != null &&
-                        E2E.findByTag(act.window.decorView, "nav:addons") != null
+                        E2E.findByTag(act.window.decorView, "nav:addons") != null &&
+                        E2E.findByTag(act.window.decorView, "poster:${FakeStremio.MOVIE_ID}") != null
                 }
                 ok
             }
+            E2E.phoneShot("phone-board")
 
             scenario.onActivity { act ->
                 E2E.findByTag(act.window.decorView, "nav:discover")!!.performClick()

@@ -5,8 +5,11 @@ import io.github.stremioauto.data.ProxyHeaders
 import io.github.stremioauto.data.StreamBadgeKind
 import io.github.stremioauto.data.StreamBadgeParser
 import io.github.stremioauto.data.StreamItem
+import io.github.stremioauto.data.StreamSortMode
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,5 +81,75 @@ class StreamBadgeParserTest {
         assertTrue(offlineBadges.any { it.label == "👤 35" && it.kind == StreamBadgeKind.SEEDERS })
         assertEquals("Server offline", offlineBadges.last().label)
         assertEquals(StreamBadgeKind.WARNING, offlineBadges.last().kind)
+    }
+
+    @Test
+    fun parseCardExtractsTorrentioMetadataAndStripsEmojiNoise() {
+        val s = stream(
+            url = null,
+            infoHash = "0123456789abcdef0123456789abcdef01234567",
+            name = "Torrentio\n4k DV",
+            title = "The.Matrix.1999.2160p.UHD.BluRay.HEVC.Atmos.mkv\n👤 142 💾 12.4 GB ⚙️ YTS",
+        )
+        val card = StreamBadgeParser.parseCard(s, addonName = "Torrentio", serverReachable = true)
+        assertEquals("4K", card.resolution)
+        assertEquals(2160, card.resolutionRank)
+        assertEquals("DV", card.hdr)
+        assertEquals("HEVC", card.codec)
+        assertEquals("Atmos", card.audio)
+        assertEquals("12.4 GB", card.sizeLabel)
+        assertTrue("Expected sizeBytes > 12GB, got ${card.sizeBytes}", card.sizeBytes > 12_000_000_000L)
+        assertEquals(142, card.seeders)
+        assertEquals("YTS", card.origin)
+        assertEquals("P2P", card.sourceLabel)
+        assertFalse(card.isOfflineTorrent)
+        assertEquals("The.Matrix.1999.2160p.UHD.BluRay.HEVC.Atmos.mkv", card.cleanTitle)
+        assertFalse("cleanTitle must not contain raw emoji", card.cleanTitle.contains("👤"))
+        assertFalse("cleanSubtitle must not contain raw emoji", card.cleanSubtitle.orEmpty().contains("💾"))
+        assertFalse("cleanSubtitle must not contain tracker gear", card.cleanSubtitle.orEmpty().contains("⚙️"))
+    }
+
+    @Test
+    fun parseCardDetectsDebridAndPreservesSimpleDirectStreamTitles() {
+        val rd = stream(
+            url = "https://debrid.example/video.mkv",
+            name = "[RD+] Torrentio\n1080p",
+            title = "Inception.2010.1080p.BluRay.x264.mkv\n💾 8.2 GB ⚙️ 1337x",
+        )
+        val rdCard = StreamBadgeParser.parseCard(rd, addonName = "Torrentio", serverReachable = true)
+        assertEquals("RD+", rdCard.debridTag)
+        assertEquals("RD+", rdCard.sourceLabel)
+        assertEquals("1080p", rdCard.resolution)
+        assertEquals("1337x", rdCard.origin)
+        assertEquals("Inception.2010.1080p.BluRay.x264.mkv", rdCard.cleanTitle)
+
+        val simple = stream(
+            url = "https://example.com/sample.mp4",
+            name = "Direct MP4 · 1080p",
+            title = "Reliable direct HTTP stream",
+        )
+        val simpleCard = StreamBadgeParser.parseCard(simple, addonName = "Addon A", serverReachable = true)
+        assertEquals("Direct MP4 · 1080p", simpleCard.cleanTitle)
+        assertEquals("Reliable direct HTTP stream", simpleCard.cleanSubtitle)
+        assertEquals("Direct", simpleCard.sourceLabel)
+        assertNull(simpleCard.origin)
+    }
+
+    @Test
+    fun sortComparatorOrdersByQualitySeedersAndSize() {
+        val c4k = StreamBadgeParser.parseCard(
+            stream(name = "4K", title = "A\n👤 50 💾 18.0 GB"),
+        )
+        val c1080HighSeeds = StreamBadgeParser.parseCard(
+            stream(name = "1080p", title = "B\n👤 420 💾 3.5 GB"),
+        )
+        val c720Small = StreamBadgeParser.parseCard(
+            stream(name = "720p", title = "C\n👤 10 💾 900 MB"),
+        )
+
+        val list = listOf(c720Small, c1080HighSeeds, c4k)
+        assertEquals(listOf("4K", "1080p", "720p"), list.sortedWith(StreamBadgeParser.sortComparator(StreamSortMode.QUALITY)).map { it.resolution })
+        assertEquals(listOf(420, 50, 10), list.sortedWith(StreamBadgeParser.sortComparator(StreamSortMode.SEEDERS)).map { it.seeders })
+        assertEquals(listOf("18.0 GB", "3.5 GB", "900 MB"), list.sortedWith(StreamBadgeParser.sortComparator(StreamSortMode.SIZE)).map { it.sizeLabel })
     }
 }

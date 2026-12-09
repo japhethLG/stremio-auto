@@ -16,9 +16,33 @@ data class StreamBadge(
     val kind: StreamBadgeKind,
 )
 
+enum class StreamSortMode(val id: String, val label: String) {
+    DEFAULT("default", "Default"),
+    QUALITY("quality", "Quality"),
+    SEEDERS("seeds", "Seeds"),
+    SIZE("size", "Size"),
+}
+
+data class ParsedStreamCard(
+    val resolution: String?,
+    val resolutionRank: Int,
+    val hdr: String?,
+    val codec: String?,
+    val audio: String?,
+    val sizeLabel: String?,
+    val sizeBytes: Long,
+    val seeders: Int?,
+    val origin: String?,
+    val debridTag: String?,
+    val sourceLabel: String,
+    val isOfflineTorrent: Boolean,
+    val cleanTitle: String,
+    val cleanSubtitle: String?,
+)
+
 /**
- * Extracts concise, color-coded quality/codec/audio/size/seeder/source pills
- * from Stremio addon stream metadata (name, title, description, filename).
+ * Extracts concise, color-coded quality/codec/audio/size/seeder/source metadata
+ * and clean display titles/subtitles from Stremio addon stream objects.
  */
 object StreamBadgeParser {
     private val RES_4K = Regex("""(?i)\b(4k|2160p|uhd)\b""")
@@ -43,67 +67,27 @@ object StreamBadgeParser {
 
     private val SIZE_RE = Regex("""(?i)\b(\d+(?:\.\d+)?)\s*(gb|mb|gib|mib)\b""")
     private val SEEDERS_RE = Regex("""(?i)(?:👤|👥|\bS:|seeds?:?)\s*(\d+)""")
+    private val ORIGIN_RE = Regex("""⚙️?\s*([^\n👤💾⚙️⚡|·/]+?)(?:\s*(?:👤|💾|⚙️|⚡|\||$))""")
+    private val DEBRID_RE = Regex("""(?i)(?:\[|\b)((?:RD|AD|PM|TB|DL|OC|ED|PK)\+)(?:\]|\b)""")
+    private val META_FRAGMENT_RE = Regex(
+        """(?i)(?:👤|👥)\s*\d+|💾\s*\d+(?:\.\d+)?\s*(?:gb|mb|gib|mib)|⚙️?\s*[^\n👤💾]+""",
+    )
+    private val WHITESPACE_RUN_RE = Regex("""\s{2,}""")
+    private val GENERIC_NAME_RE = Regex("""(?i)^(?:\[?[A-Z]{2}\+?\]?\s*)?(?:torrentio|comet|mediafusion|knightcrawler|annatar|jackettio|stremthru|peerflix|tpb\+?|orion|debridio|zilean)?(?:[\s·|:\-/\n]+(?:4k|2160p|1080p|720p|480p|uhd|hd|sd|hdr10\+?|hdr|dv|dovi|cam|ts|hdrip|web-?dl|bluray|remux|⚡|\+))*[\s·|:\-/\n]*$""")
 
     fun parse(stream: StreamItem, serverReachable: Boolean): List<StreamBadge> {
-        val text = listOfNotNull(
-            stream.name,
-            stream.title,
-            stream.description,
-            stream.behaviorHints?.filename,
-        ).joinToString(" ")
-
+        val text = combinedText(stream)
         val badges = mutableListOf<StreamBadge>()
 
-        // 1. Resolution
-        when {
-            RES_4K.containsMatchIn(text) -> badges.add(StreamBadge("4K", StreamBadgeKind.RESOLUTION))
-            RES_1080.containsMatchIn(text) -> badges.add(StreamBadge("1080p", StreamBadgeKind.RESOLUTION))
-            RES_720.containsMatchIn(text) -> badges.add(StreamBadge("720p", StreamBadgeKind.RESOLUTION))
-            RES_480.containsMatchIn(text) -> badges.add(StreamBadge("480p", StreamBadgeKind.RESOLUTION))
+        detectResolution(text)?.let { (label, _) ->
+            badges.add(StreamBadge(label, StreamBadgeKind.RESOLUTION))
         }
+        detectHdr(text)?.let { badges.add(StreamBadge(it, StreamBadgeKind.HDR)) }
+        detectCodec(text)?.let { badges.add(StreamBadge(it, StreamBadgeKind.CODEC)) }
+        detectAudio(text)?.let { badges.add(StreamBadge(it, StreamBadgeKind.AUDIO)) }
+        detectSize(text)?.let { (label, _) -> badges.add(StreamBadge(label, StreamBadgeKind.SIZE)) }
+        detectSeeders(text)?.let { badges.add(StreamBadge("👤 $it", StreamBadgeKind.SEEDERS)) }
 
-        // 2. HDR
-        when {
-            HDR_DV.containsMatchIn(text) -> badges.add(StreamBadge("DV", StreamBadgeKind.HDR))
-            HDR_10_PLUS.containsMatchIn(text) -> badges.add(StreamBadge("HDR10+", StreamBadgeKind.HDR))
-            HDR_GEN.containsMatchIn(text) -> badges.add(StreamBadge("HDR", StreamBadgeKind.HDR))
-        }
-
-        // 3. Video codec
-        when {
-            CODEC_AV1.containsMatchIn(text) -> badges.add(StreamBadge("AV1", StreamBadgeKind.CODEC))
-            CODEC_HEVC.containsMatchIn(text) -> badges.add(StreamBadge("HEVC", StreamBadgeKind.CODEC))
-            CODEC_H264.containsMatchIn(text) -> badges.add(StreamBadge("H.264", StreamBadgeKind.CODEC))
-        }
-
-        // 4. Audio
-        when {
-            AUDIO_ATMOS.containsMatchIn(text) -> badges.add(StreamBadge("Atmos", StreamBadgeKind.AUDIO))
-            AUDIO_TRUEHD.containsMatchIn(text) -> badges.add(StreamBadge("TrueHD", StreamBadgeKind.AUDIO))
-            AUDIO_DTS.containsMatchIn(text) -> badges.add(StreamBadge("DTS", StreamBadgeKind.AUDIO))
-            AUDIO_DDP.containsMatchIn(text) -> badges.add(StreamBadge("DD+", StreamBadgeKind.AUDIO))
-            AUDIO_AC3.containsMatchIn(text) -> badges.add(StreamBadge("AC3", StreamBadgeKind.AUDIO))
-            else -> AUDIO_CH.find(text)?.let { m ->
-                badges.add(StreamBadge(m.groupValues[1], StreamBadgeKind.AUDIO))
-            }
-        }
-
-        // 5. File size
-        SIZE_RE.find(text)?.let { m ->
-            val num = m.groupValues[1]
-            val unit = when (m.groupValues[2].lowercase()) {
-                "gib", "gb" -> "GB"
-                else -> "MB"
-            }
-            badges.add(StreamBadge("$num $unit", StreamBadgeKind.SIZE))
-        }
-
-        // 6. Seeders
-        SEEDERS_RE.find(text)?.let { m ->
-            badges.add(StreamBadge("👤 ${m.groupValues[1]}", StreamBadgeKind.SEEDERS))
-        }
-
-        // 7. Source (always included if space permits, or replaces last secondary badge)
         val sourceBadge = when {
             stream.isTorrent && !serverReachable -> StreamBadge("Server offline", StreamBadgeKind.WARNING)
             stream.isTorrent -> StreamBadge("P2P", StreamBadgeKind.SOURCE)
@@ -116,5 +100,183 @@ object StreamBadgeParser {
         } else {
             badges.take(5) + sourceBadge
         }
+    }
+
+    fun parseCard(
+        stream: StreamItem,
+        addonName: String = "",
+        serverReachable: Boolean = true,
+    ): ParsedStreamCard {
+        val text = combinedText(stream)
+        val resPair = detectResolution(text)
+        val hdr = detectHdr(text)
+        val codec = detectCodec(text)
+        val audio = detectAudio(text)
+        val sizePair = detectSize(text)
+        val seeders = detectSeeders(text)
+        val origin = detectOrigin(text)
+        val debridTag = detectDebrid(text)
+        val offline = stream.isTorrent && !serverReachable
+
+        val sourceLabel = when {
+            offline -> "Server offline"
+            debridTag != null -> debridTag
+            stream.isTorrent -> "P2P"
+            !stream.behaviorHints?.proxyHeaders?.request.isNullOrEmpty() -> "Proxy"
+            else -> "Direct"
+        }
+
+        val (cleanTitle, cleanSubtitle) = extractCleanTitleAndSubtitle(stream, addonName)
+
+        return ParsedStreamCard(
+            resolution = resPair?.first,
+            resolutionRank = resPair?.second ?: 0,
+            hdr = hdr,
+            codec = codec,
+            audio = audio,
+            sizeLabel = sizePair?.first,
+            sizeBytes = sizePair?.second ?: 0L,
+            seeders = seeders,
+            origin = origin,
+            debridTag = debridTag,
+            sourceLabel = sourceLabel,
+            isOfflineTorrent = offline,
+            cleanTitle = cleanTitle,
+            cleanSubtitle = cleanSubtitle,
+        )
+    }
+
+    fun sortComparator(mode: StreamSortMode): Comparator<ParsedStreamCard> = when (mode) {
+        StreamSortMode.DEFAULT -> Comparator { _, _ -> 0 }
+        StreamSortMode.QUALITY -> compareByDescending<ParsedStreamCard> { it.resolutionRank }
+            .thenByDescending { if (it.hdr != null) 1 else 0 }
+            .thenByDescending { it.seeders ?: -1 }
+            .thenByDescending { it.sizeBytes }
+        StreamSortMode.SEEDERS -> compareByDescending<ParsedStreamCard> { it.seeders ?: -1 }
+            .thenByDescending { it.resolutionRank }
+            .thenByDescending { it.sizeBytes }
+        StreamSortMode.SIZE -> compareByDescending<ParsedStreamCard> { it.sizeBytes }
+            .thenByDescending { it.resolutionRank }
+            .thenByDescending { it.seeders ?: -1 }
+    }
+
+    private fun combinedText(stream: StreamItem): String = listOfNotNull(
+        stream.name,
+        stream.title,
+        stream.description,
+        stream.behaviorHints?.filename,
+    ).joinToString("\n")
+
+    private fun detectResolution(text: String): Pair<String, Int>? = when {
+        RES_4K.containsMatchIn(text) -> "4K" to 2160
+        RES_1080.containsMatchIn(text) -> "1080p" to 1080
+        RES_720.containsMatchIn(text) -> "720p" to 720
+        RES_480.containsMatchIn(text) -> "480p" to 480
+        else -> null
+    }
+
+    private fun detectHdr(text: String): String? = when {
+        HDR_DV.containsMatchIn(text) -> "DV"
+        HDR_10_PLUS.containsMatchIn(text) -> "HDR10+"
+        HDR_GEN.containsMatchIn(text) -> "HDR"
+        else -> null
+    }
+
+    private fun detectCodec(text: String): String? = when {
+        CODEC_AV1.containsMatchIn(text) -> "AV1"
+        CODEC_HEVC.containsMatchIn(text) -> "HEVC"
+        CODEC_H264.containsMatchIn(text) -> "H.264"
+        else -> null
+    }
+
+    private fun detectAudio(text: String): String? = when {
+        AUDIO_ATMOS.containsMatchIn(text) -> "Atmos"
+        AUDIO_TRUEHD.containsMatchIn(text) -> "TrueHD"
+        AUDIO_DTS.containsMatchIn(text) -> "DTS"
+        AUDIO_DDP.containsMatchIn(text) -> "DD+"
+        AUDIO_AC3.containsMatchIn(text) -> "AC3"
+        else -> AUDIO_CH.find(text)?.groupValues?.get(1)
+    }
+
+    private fun detectSize(text: String): Pair<String, Long>? {
+        val m = SIZE_RE.find(text) ?: return null
+        val numStr = m.groupValues[1]
+        val value = numStr.toDoubleOrNull() ?: return null
+        val isGb = m.groupValues[2].lowercase() in setOf("gb", "gib")
+        val unit = if (isGb) "GB" else "MB"
+        val bytes = if (isGb) (value * 1024.0 * 1024.0 * 1024.0).toLong() else (value * 1024.0 * 1024.0).toLong()
+        return "$numStr $unit" to bytes
+    }
+
+    private fun detectSeeders(text: String): Int? =
+        SEEDERS_RE.find(text)?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun detectOrigin(text: String): String? {
+        val raw = ORIGIN_RE.find(text)?.groupValues?.get(1)?.trim() ?: return null
+        val cleaned = raw.trimEnd('·', '|', '-', ' ', ',')
+        if (cleaned.isBlank()) return null
+        return if (cleaned.length > 18) cleaned.take(17) + "…" else cleaned
+    }
+
+    private fun detectDebrid(text: String): String? {
+        DEBRID_RE.find(text)?.let { return it.groupValues[1].uppercase() }
+        if (text.contains("⚡")) return "Cached"
+        return null
+    }
+
+    private fun cleanMetadataLine(raw: String): String {
+        val stripped = META_FRAGMENT_RE.replace(raw, " ")
+            .replace("⚡", " ")
+            .replace(WHITESPACE_RUN_RE, " ")
+            .trim()
+            .trim('·', '|', '-', '/', '•', ' ')
+        return stripped
+    }
+
+    private fun extractCleanTitleAndSubtitle(
+        stream: StreamItem,
+        addonName: String,
+    ): Pair<String, String?> {
+        val rawName = stream.name?.trim().orEmpty()
+        val collapsedName = rawName.lines()
+            .map { cleanMetadataLine(it) }
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+
+        val rawDetail = (stream.description?.takeIf { it.isNotBlank() }
+            ?: stream.title?.takeIf { it.isNotBlank() }
+            ?: stream.behaviorHints?.filename)
+            .orEmpty()
+
+        val detailLines = rawDetail.lines()
+            .map { cleanMetadataLine(it) }
+            .filter { it.isNotBlank() }
+
+        val firstDetail = detailLines.firstOrNull()
+        val secondDetail = detailLines.drop(1).joinToString(" · ").ifBlank { null }
+
+        val nameIsGenericAddonLabel = collapsedName.isBlank() ||
+            GENERIC_NAME_RE.matches(rawName.trim()) ||
+            (addonName.isNotBlank() && collapsedName.equals(addonName.trim(), ignoreCase = true))
+
+        val title: String
+        val subtitle: String?
+        if (nameIsGenericAddonLabel && !firstDetail.isNullOrBlank()) {
+            title = firstDetail
+            subtitle = secondDetail
+                ?: collapsedName.takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) && !it.equals(addonName.trim(), ignoreCase = true) }
+        } else if (collapsedName.isNotBlank()) {
+            title = collapsedName
+            val candidateSub = detailLines.joinToString(" · ").ifBlank { null }
+            subtitle = candidateSub?.takeIf { !it.equals(title, ignoreCase = true) }
+        } else if (!firstDetail.isNullOrBlank()) {
+            title = firstDetail
+            subtitle = secondDetail
+        } else {
+            title = stream.displayName
+            subtitle = null
+        }
+
+        return title to subtitle
     }
 }

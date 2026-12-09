@@ -23,12 +23,17 @@ import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.ui.AddonsPage
 import io.github.stremioauto.ui.BoardMode
 import io.github.stremioauto.ui.BoardPage
+import io.github.stremioauto.ui.DetailPage
 import io.github.stremioauto.ui.Navigator
+import io.github.stremioauto.ui.SearchResultsPage
+import io.github.stremioauto.ui.StreamsPage
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.UiConfig
 import io.github.stremioauto.ui.UiModeKind
 import io.github.stremioauto.ui.accentButtonBg
+import io.github.stremioauto.ui.appBackground
 import io.github.stremioauto.ui.dp
+import io.github.stremioauto.ui.pressableBg
 import io.github.stremioauto.ui.roundedBg
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,14 +46,18 @@ class MainActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var app: AppGraph.Container
+    private lateinit var brandBadge: View
+    private lateinit var topBackBtn: ImageButton
+    private lateinit var topTitleTv: TextView
     private lateinit var bannersContainer: LinearLayout
+    private lateinit var searchRow: FrameLayout
     private lateinit var navigator: Navigator
     private lateinit var remoteBar: RemoteBar
     private lateinit var searchInput: EditText
 
     private var activeTab: PhoneTab = PhoneTab.BOARD
     private var signInBannerDismissed = false
-    private val navTabViews = mutableMapOf<PhoneTab, Triple<View, ImageView, TextView>>()
+    private val navTabViews = mutableMapOf<PhoneTab, Triple<FrameLayout, ImageView, TextView>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,67 +65,87 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(UiColors.BG)
+            background = appBackground(this@MainActivity)
             fitsSystemWindows = true
         }
 
-        // Top app bar with Stremio brand badge
+        // Sleek context-aware Top App Bar
+        brandBadge = FrameLayout(this).apply {
+            background = accentButtonBg(this@MainActivity, 9)
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_play_arrow)
+                setColorFilter(Color.WHITE)
+            }, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+        }
+
+        topBackBtn = ImageButton(this).apply {
+            tag = "phone:back"
+            contentDescription = getString(R.string.back)
+            setImageResource(R.drawable.ic_arrow_back)
+            setColorFilter(UiColors.TEXT_PRIMARY)
+            background = pressableBg(roundedBg(0x18FFFFFF, 18, this@MainActivity), 18, this@MainActivity)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            visibility = View.GONE
+            setOnClickListener { onBackPressed() }
+        }
+
+        topTitleTv = TextView(this).apply {
+            text = getString(R.string.app_name)
+            setTextColor(UiColors.TEXT_PRIMARY)
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(UiColors.SURFACE)
-            setPadding(dp(16), dp(10), dp(8), dp(10))
+            setBackgroundColor(0xD90D0B19.toInt())
+            setPadding(dp(14), dp(8), dp(10), dp(8))
 
-            addView(FrameLayout(this@MainActivity).apply {
-                background = accentButtonBg(this@MainActivity, 9)
-                addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.ic_play_arrow)
-                    setColorFilter(Color.WHITE)
-                }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+            addView(brandBadge, LinearLayout.LayoutParams(dp(28), dp(28)).apply {
                 marginEnd = dp(10)
             })
-
-            addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.app_name)
-                setTextColor(UiColors.TEXT_PRIMARY)
-                textSize = 18.5f
-                setTypeface(null, Typeface.BOLD)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(topBackBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                marginEnd = dp(10)
+            })
+            addView(topTitleTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
             addView(ImageButton(this@MainActivity).apply {
                 tag = "phone:settings"
                 contentDescription = getString(R.string.settings)
                 setImageResource(R.drawable.ic_settings)
-                setColorFilter(UiColors.TEXT_PRIMARY)
-                setBackgroundColor(Color.TRANSPARENT)
-                minimumWidth = dp(48)
-                minimumHeight = dp(48)
+                setColorFilter(UiColors.TEXT_SECONDARY)
+                background = pressableBg(roundedBg(0x14FFFFFF, 20, this@MainActivity), 20, this@MainActivity)
+                minimumWidth = dp(40)
+                minimumHeight = dp(40)
+                setPadding(dp(9), dp(9), dp(9), dp(9))
                 setOnClickListener {
                     startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
                 }
-            })
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
         root.addView(topBar)
-        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER_SUBTLE) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
 
         bannersContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         root.addView(bannersContainer)
 
-        // Search bar
+        // Unified pill-shaped search bar (shown contextually on Board, Discover, and SearchResults)
         searchInput = EditText(this).apply {
             tag = "phone:search_input"
             hint = getString(R.string.search_hint)
             contentDescription = getString(R.string.search_hint)
             setHintTextColor(UiColors.TEXT_MUTED)
             setTextColor(UiColors.TEXT_PRIMARY)
-            textSize = 14.5f
+            textSize = 14f
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            background = roundedBg(UiColors.SURFACE_ELEVATED, 12, this@MainActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnEditorActionListener { _, actionId, event ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH ||
                     (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
@@ -133,22 +162,33 @@ class MainActivity : Activity() {
             text = getString(R.string.search)
             contentDescription = getString(R.string.search)
             setTextColor(Color.WHITE)
-            textSize = 13.5f
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             isAllCaps = false
-            background = accentButtonBg(this@MainActivity, 12)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            minimumHeight = dp(34)
+            minHeight = dp(34)
+            minimumWidth = 0
+            minWidth = 0
+            background = accentButtonBg(this@MainActivity, 18)
+            setPadding(dp(14), dp(4), dp(14), dp(4))
             setOnClickListener { submitSearch() }
         }
-        val searchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(UiColors.SURFACE)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            addView(searchInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(searchBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(8)
-            })
+        searchRow = FrameLayout(this).apply {
+            setBackgroundColor(0xB80F0D1D.toInt())
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            val pill = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg(Color.parseColor("#17152B"), 22, this@MainActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
+                setPadding(dp(12), dp(3), dp(4), dp(3))
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_search)
+                    setColorFilter(UiColors.TEXT_MUTED)
+                }, LinearLayout.LayoutParams(dp(18), dp(18)))
+                addView(searchInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(searchBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)))
+            }
+            addView(pill, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         }
         root.addView(searchRow)
 
@@ -159,13 +199,13 @@ class MainActivity : Activity() {
         remoteBar = RemoteBar(this, controller)
         root.addView(remoteBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        // Bottom Navigation Bar (Stremio mobile parity: Board / Discover / Library / Addons)
-        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        // Modern Material-3 style Bottom Navigation Bar
+        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER_SUBTLE) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
         val bottomNav = LinearLayout(this).apply {
             tag = "phone:bottom_nav"
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(UiColors.SURFACE)
-            setPadding(dp(4), dp(4), dp(4), dp(6))
+            setBackgroundColor(Color.parseColor("#0F0D1E"))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             addView(makeNavTab(PhoneTab.BOARD, "nav:board", R.drawable.ic_home, getString(R.string.nav_board)))
             addView(makeNavTab(PhoneTab.DISCOVER, "nav:discover", R.drawable.ic_explore, getString(R.string.nav_discover)))
             addView(makeNavTab(PhoneTab.LIBRARY, "nav:library", R.drawable.ic_video_library, getString(R.string.nav_library)))
@@ -178,28 +218,29 @@ class MainActivity : Activity() {
         val config = UiConfig(
             kind = UiModeKind.PHONE,
             onStream = { req -> onStreamSelected(req) },
+            onStackChanged = { updateChromeForCurrentPage() },
         )
         navigator = Navigator(this, navContainer, config, app)
         navigator.openBoard(BoardMode.HOME)
         updateNavTabHighlight()
+        updateChromeForCurrentPage()
     }
 
     private fun makeNavTab(tab: PhoneTab, tagName: String, iconRes: Int, label: String): View {
-        val indicator = View(this).apply {
-            background = roundedBg(UiColors.ACCENT, 2, this@MainActivity)
-        }
         val icon = ImageView(this).apply {
             setImageResource(iconRes)
+        }
+        val pillHolder = FrameLayout(this).apply {
+            addView(icon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         }
         val tv = TextView(this).apply {
             text = label
             textSize = 11f
-            setTypeface(null, Typeface.BOLD)
             includeFontPadding = false
             gravity = Gravity.CENTER
             setPadding(0, dp(3), 0, 0)
         }
-        navTabViews[tab] = Triple(indicator, icon, tv)
+        navTabViews[tab] = Triple(pillHolder, icon, tv)
 
         return LinearLayout(this).apply {
             tag = tagName
@@ -209,8 +250,7 @@ class MainActivity : Activity() {
             minimumHeight = dp(48)
             setPadding(dp(4), dp(2), dp(4), dp(2))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            addView(indicator, LinearLayout.LayoutParams(dp(26), dp(3)).apply { bottomMargin = dp(4) })
-            addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
+            addView(pillHolder, LinearLayout.LayoutParams(dp(54), dp(28)))
             addView(tv)
             setOnClickListener { selectTab(tab) }
         }
@@ -231,6 +271,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        updateChromeForCurrentPage()
     }
 
     private fun switchToBoard(mode: BoardMode) {
@@ -246,11 +287,42 @@ class MainActivity : Activity() {
     private fun updateNavTabHighlight() {
         for ((tab, triple) in navTabViews) {
             val selected = tab == activeTab
-            val (indicator, icon, tv) = triple
-            indicator.visibility = if (selected) View.VISIBLE else View.INVISIBLE
+            val (pillHolder, icon, tv) = triple
+            pillHolder.background = if (selected) {
+                roundedBg(0x337B5BF5, 14, this)
+            } else {
+                null
+            }
             icon.setColorFilter(if (selected) UiColors.ACCENT_LIGHT else UiColors.TEXT_MUTED)
             tv.setTextColor(if (selected) UiColors.ACCENT_LIGHT else UiColors.TEXT_MUTED)
+            tv.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
         }
+    }
+
+    private fun updateChromeForCurrentPage() {
+        if (!::navigator.isInitialized) return
+        val canBack = navigator.canGoBack
+        val cur = navigator.current
+
+        brandBadge.visibility = if (canBack) View.GONE else View.VISIBLE
+        topBackBtn.visibility = if (canBack) View.VISIBLE else View.GONE
+
+        topTitleTv.text = when {
+            canBack && cur is DetailPage -> "Details"
+            canBack && cur is StreamsPage -> "Streams"
+            canBack && cur is SearchResultsPage -> "Search"
+            activeTab == PhoneTab.DISCOVER -> getString(R.string.nav_discover)
+            activeTab == PhoneTab.LIBRARY -> getString(R.string.nav_library)
+            activeTab == PhoneTab.ADDONS -> getString(R.string.nav_addons)
+            else -> getString(R.string.app_name)
+        }
+
+        val showSearch = (!canBack && (activeTab == PhoneTab.BOARD || activeTab == PhoneTab.DISCOVER)) ||
+            cur is SearchResultsPage
+        searchRow.visibility = if (showSearch) View.VISIBLE else View.GONE
+
+        val showBanners = !canBack && activeTab == PhoneTab.BOARD
+        bannersContainer.visibility = if (showBanners) View.VISIBLE else View.GONE
     }
 
     private fun submitSearch() {
@@ -279,6 +351,7 @@ class MainActivity : Activity() {
         super.onResume()
         refreshBanners()
         remoteBar.refreshNow()
+        updateChromeForCurrentPage()
         val cur = navigator.current
         if (cur is BoardPage) {
             cur.refresh(preserveSelection = true)
@@ -325,7 +398,7 @@ class MainActivity : Activity() {
                 makeBanner(
                     tagName = "banner:signin",
                     accentColor = UiColors.ACCENT_LIGHT,
-                    text = "Sign in to sync addons & library across devices",
+                    text = "Sign in to sync addons & library",
                     actionLabel = "Sign in",
                     onAction = { startActivity(Intent(this, SettingsActivity::class.java)) },
                     onDismiss = {
@@ -340,9 +413,9 @@ class MainActivity : Activity() {
         if (InstallCheck.shouldWarnNow(this, app.settings)) {
             val kingInstalled = InstallCheck.isKingInstalled(this)
             val msg = if (kingInstalled) {
-                "Reinstall via KingInstaller or enable AA Unknown sources for car display."
+                "Reinstall via KingInstaller or enable AA Unknown sources."
             } else {
-                "Enable AA Unknown sources or use KingInstaller to show in car."
+                "Enable AA Unknown sources or use KingInstaller for car."
             }
             bannersContainer.addView(
                 makeBanner(
@@ -377,20 +450,19 @@ class MainActivity : Activity() {
             tag = tagName
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(UiColors.SURFACE_ELEVATED, 10, this@MainActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
-            setPadding(dp(0), dp(6), dp(6), dp(6))
+            background = roundedBg(Color.parseColor("#18152C"), 12, this@MainActivity, strokeColor = UiColors.BORDER_SUBTLE, strokeDp = 1)
+            setPadding(dp(10), dp(6), dp(6), dp(6))
 
             addView(View(this@MainActivity).apply {
-                background = roundedBg(accentColor, 2, this@MainActivity)
-            }, LinearLayout.LayoutParams(dp(3), dp(28)).apply {
-                marginStart = dp(6)
-                marginEnd = dp(10)
+                background = roundedBg(accentColor, 3, this@MainActivity)
+            }, LinearLayout.LayoutParams(dp(6), dp(6)).apply {
+                marginEnd = dp(8)
             })
 
             addView(TextView(this@MainActivity).apply {
                 this.text = text
                 setTextColor(UiColors.TEXT_PRIMARY)
-                textSize = 12.5f
+                textSize = 12f
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -401,12 +473,14 @@ class MainActivity : Activity() {
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 isAllCaps = false
-                minimumHeight = dp(32)
-                minHeight = dp(32)
-                background = accentButtonBg(this@MainActivity, 8)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
+                minimumHeight = dp(28)
+                minHeight = dp(28)
+                minimumWidth = 0
+                minWidth = 0
+                background = accentButtonBg(this@MainActivity, 14)
+                setPadding(dp(11), dp(2), dp(11), dp(2))
                 setOnClickListener { onAction() }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply {
                 marginStart = dp(8)
             })
 
@@ -418,7 +492,7 @@ class MainActivity : Activity() {
                     setBackgroundColor(Color.TRANSPARENT)
                     setPadding(dp(6), dp(6), dp(6), dp(6))
                     setOnClickListener { onDismiss() }
-                }, LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                }, LinearLayout.LayoutParams(dp(28), dp(28)).apply {
                     marginStart = dp(2)
                 })
             }

@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -48,16 +49,21 @@ class DetailPage(
     private var detail: MetaDetail? = null
     private var seasons: List<Int> = emptyList()
     private var selectedSeason: Int = 1
+    private var synopsisExpanded: Boolean = false
     private var job: Job? = null
 
     private val bgImage = ImageView(ctx).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        alpha = 0.50f
+        alpha = if (config.isCar) 0.45f else 0.85f
     }
 
     private val bgScrim = View(ctx).apply {
         background = gradientBg(
-            colors = intArrayOf(0x550B0A12, 0xCC0B0A12.toInt(), 0xFF0B0A12.toInt()),
+            colors = if (config.isCar) {
+                intArrayOf(0x660A0912, 0xCC0A0912.toInt(), 0xFF0A0912.toInt())
+            } else {
+                intArrayOf(0x1A0A0912, 0x8C0A0912.toInt(), 0xFF0A0912.toInt())
+            },
             orientation = GradientDrawable.Orientation.TOP_BOTTOM,
         )
     }
@@ -78,53 +84,83 @@ class DetailPage(
         tag = "detail:title"
         text = initialName
         setTextColor(UiColors.TEXT_PRIMARY)
-        textSize = 19f * config.textScale
+        textSize = (if (config.isCar) 19f else 20f) * config.textScale
         setTypeface(null, Typeface.BOLD)
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
+        includeFontPadding = false
     }
 
     private val metaBadgesRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, ctx.dp(5), 0, 0)
+    }
+    private val metaBadgesScroll = HorizontalScrollView(ctx).apply {
+        isHorizontalScrollBarEnabled = false
+        setPadding(0, ctx.dp(6), 0, 0)
+        addView(metaBadgesRow)
     }
 
     private val genrePillsRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, ctx.dp(5), 0, 0)
+    }
+    private val genrePillsScroll = HorizontalScrollView(ctx).apply {
+        isHorizontalScrollBarEnabled = false
+        clipToPadding = false
+        if (!config.isCar) {
+            setPadding(ctx.dp(16), ctx.dp(6), ctx.dp(16), ctx.dp(0))
+        } else {
+            setPadding(0, ctx.dp(5), 0, 0)
+        }
         visibility = View.GONE
+        addView(genrePillsRow)
     }
 
     private val creditsView = TextView(ctx).apply {
         setTextColor(UiColors.TEXT_MUTED)
-        textSize = 11.5f * config.textScale
-        maxLines = if (config.isCar) 1 else 2
+        textSize = (if (config.isCar) 11.5f else 12f) * config.textScale
+        maxLines = if (config.isCar) 1 else 3
         ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, ctx.dp(4), 0, 0)
+        setPadding(0, ctx.dp(if (config.isCar) 4 else 8), 0, 0)
         visibility = View.GONE
     }
 
     private val descriptionView = TextView(ctx).apply {
         setTextColor(UiColors.TEXT_SECONDARY)
-        textSize = 12.5f * config.textScale
+        textSize = (if (config.isCar) 12.5f else 13.5f) * config.textScale
+        if (!config.isCar) {
+            setLineSpacing(ctx.dp(3).toFloat(), 1.0f)
+        }
         maxLines = if (config.isCar) 3 else 5
         ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, ctx.dp(6), 0, ctx.dp(8))
+        setPadding(0, ctx.dp(if (config.isCar) 6 else 0), 0, ctx.dp(if (config.isCar) 8 else 0))
+        if (!config.isCar) {
+            setOnClickListener {
+                synopsisExpanded = !synopsisExpanded
+                maxLines = if (synopsisExpanded) 40 else 5
+            }
+        }
+    }
+
+    private val synopsisCard = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBg(0xB316142A.toInt(), 12, ctx, strokeColor = UiColors.BORDER_SUBTLE, strokeDp = 1)
+        setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
+        visibility = View.GONE
     }
 
     private val watchButton = Button(ctx).apply {
-        text = "Watch"
+        text = "▶  Watch"
         tag = "detail:watch"
         contentDescription = "Watch"
         setTextColor(Color.WHITE)
-        textSize = 14f * config.textScale
+        textSize = (if (config.isCar) 14f else 15f) * config.textScale
         setTypeface(null, Typeface.BOLD)
         isAllCaps = false
-        background = accentButtonBg(ctx, 10)
-        minimumHeight = ctx.dp(if (config.isCar) 48 else 44)
-        setPadding(ctx.dp(20), ctx.dp(8), ctx.dp(20), ctx.dp(8))
+        background = playButtonBg(ctx, if (config.isCar) 12 else 14)
+        minimumHeight = ctx.dp(if (config.isCar) 46 else 48)
+        setPadding(ctx.dp(22), ctx.dp(8), ctx.dp(22), ctx.dp(8))
         visibility = View.GONE
         setOnClickListener {
             detail?.let { navigator.openStreams(it, null) }
@@ -139,8 +175,12 @@ class DetailPage(
         textSize = 12.5f * config.textScale
         setTypeface(null, Typeface.BOLD)
         isAllCaps = false
-        background = roundedBg(UiColors.SURFACE_ELEVATED, 10, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
-        minimumHeight = ctx.dp(if (config.isCar) 42 else 40)
+        background = pressableBg(
+            roundedBg(UiColors.SURFACE_ELEVATED, 12, ctx, strokeColor = UiColors.BORDER, strokeDp = 1),
+            12,
+            ctx,
+        )
+        minimumHeight = ctx.dp(42)
         setPadding(ctx.dp(14), ctx.dp(6), ctx.dp(14), ctx.dp(6))
         visibility = View.GONE
         setOnClickListener {
@@ -160,8 +200,12 @@ class DetailPage(
         textSize = 12.5f * config.textScale
         setTypeface(null, Typeface.BOLD)
         isAllCaps = false
-        background = roundedBg(UiColors.SURFACE_ELEVATED, 10, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
-        minimumHeight = ctx.dp(if (config.isCar) 42 else 40)
+        background = pressableBg(
+            roundedBg(UiColors.SURFACE_ELEVATED, 12, ctx, strokeColor = UiColors.BORDER, strokeDp = 1),
+            12,
+            ctx,
+        )
+        minimumHeight = ctx.dp(42)
         setPadding(ctx.dp(14), ctx.dp(6), ctx.dp(14), ctx.dp(6))
         visibility = View.GONE
         setOnClickListener {
@@ -173,55 +217,116 @@ class DetailPage(
         }
     }
 
-    private val actionRow = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        addView(watchButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = ctx.dp(8)
-        })
-        addView(libraryButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = ctx.dp(8)
-        })
-        addView(watchedButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-    }
+    private val phoneSecondarySpacer = View(ctx)
 
     private val seasonsView = RecyclerView(ctx).apply {
         tag = "detail:seasons"
         layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
         clipToPadding = false
-        setPadding(ctx.dp(16), ctx.dp(6), ctx.dp(16), ctx.dp(6))
+        setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(6))
         visibility = View.GONE
     }
 
     private val episodesList = LinearLayout(ctx).apply {
         tag = "detail:episodes"
         orientation = LinearLayout.VERTICAL
-        setPadding(ctx.dp(16), ctx.dp(4), ctx.dp(16), ctx.dp(20))
+        setPadding(ctx.dp(16), ctx.dp(4), ctx.dp(16), ctx.dp(24))
         visibility = View.GONE
     }
 
     private val contentCol = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        val hero = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(8))
-            val posterW = ctx.dp(if (config.isCar) 96 else 112)
-            val posterH = ctx.dp(if (config.isCar) 140 else 164)
-            addView(posterImage, LinearLayout.LayoutParams(posterW, posterH))
-            val infoCol = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(ctx.dp(14), 0, 0, 0)
-                addView(logoImage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ctx.dp(38)))
-                addView(titleView)
-                addView(metaBadgesRow)
-                addView(genrePillsRow)
-                addView(creditsView)
-                addView(descriptionView)
-                addView(actionRow)
+        if (!config.isCar) {
+            // Portrait Phone: Full-bleed cinema hero banner + full-width non-clipping controls
+            val heroBanner = FrameLayout(ctx).apply {
+                addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                addView(bgScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                val heroOverlay = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.BOTTOM
+                    setPadding(ctx.dp(16), ctx.dp(16), ctx.dp(16), ctx.dp(12))
+                    addView(posterImage, LinearLayout.LayoutParams(ctx.dp(92), ctx.dp(134)))
+                    val heroInfo = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(ctx.dp(14), 0, 0, ctx.dp(2))
+                        addView(logoImage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ctx.dp(42)))
+                        addView(titleView)
+                        addView(metaBadgesScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    }
+                    addView(heroInfo, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                addView(
+                    heroOverlay,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM,
+                    ),
+                )
             }
-            addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(heroBanner, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(220)))
+            addView(genrePillsScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            // Full-width Action Block
+            val actionsBlock = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(0))
+                addView(watchButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(48)).apply {
+                    bottomMargin = ctx.dp(8)
+                })
+                val secondaryRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(libraryButton, LinearLayout.LayoutParams(0, ctx.dp(42), 1f))
+                    addView(phoneSecondarySpacer, LinearLayout.LayoutParams(ctx.dp(8), 1))
+                    addView(watchedButton, LinearLayout.LayoutParams(0, ctx.dp(42), 1f))
+                }
+                addView(secondaryRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+            addView(actionsBlock)
+
+            // Synopsis & Credits card
+            synopsisCard.addView(descriptionView)
+            synopsisCard.addView(creditsView)
+            addView(
+                synopsisCard,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = ctx.dp(16)
+                    marginEnd = ctx.dp(16)
+                    topMargin = ctx.dp(12)
+                },
+            )
+        } else {
+            // Landscape Car: Spacious split hero
+            val actionRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(watchButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = ctx.dp(10)
+                })
+                addView(libraryButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = ctx.dp(8)
+                })
+                addView(watchedButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+            val hero = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(8))
+                addView(posterImage, LinearLayout.LayoutParams(ctx.dp(100), ctx.dp(146)))
+                val infoCol = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(ctx.dp(16), 0, 0, 0)
+                    addView(logoImage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ctx.dp(38)))
+                    addView(titleView)
+                    addView(metaBadgesScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    addView(genrePillsScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    addView(creditsView)
+                    addView(descriptionView)
+                    addView(actionRow)
+                }
+                addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            addView(hero)
         }
-        addView(hero)
         addView(seasonsView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(episodesList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
@@ -235,10 +340,12 @@ class DetailPage(
     private val errorHolder = FrameLayout(ctx).apply { visibility = View.GONE }
 
     override val view: View = FrameLayout(ctx).apply {
-        setBackgroundColor(UiColors.BG)
+        background = appBackground(ctx)
         tag = "page:detail"
-        addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        addView(bgScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        if (config.isCar) {
+            addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(bgScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
         addView(scrollView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(loadingOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(errorHolder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -310,7 +417,16 @@ class DetailPage(
 
         metaBadgesRow.removeAllViews()
         fun addBadge(label: String, bg: Int, fg: Int) {
-            val tv = pillBadge(ctx, label, bg, fg, textSizeSp = 10.5f * config.textScale)
+            val tv = pillBadge(
+                ctx = ctx,
+                label = label,
+                bgColor = bg,
+                textColor = fg,
+                textSizeSp = 10.5f * config.textScale,
+                radiusDp = 8,
+                padHDp = 8,
+                padVDp = 3,
+            )
             metaBadgesRow.addView(
                 tv,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -324,24 +440,34 @@ class DetailPage(
         addBadge(m.type.replaceFirstChar { it.uppercase() }, UiColors.BADGE_VIOLET_BG, UiColors.BADGE_VIOLET_TEXT)
 
         genrePillsRow.removeAllViews()
-        val genres = m.allGenres.take(4)
+        val genres = m.allGenres.take(6)
         if (genres.isNotEmpty()) {
             genres.forEach { g ->
                 genrePillsRow.addView(
-                    pillBadge(ctx, g, UiColors.SURFACE, UiColors.TEXT_SECONDARY, textSizeSp = 10f * config.textScale, borderColor = UiColors.BORDER),
+                    pillBadge(
+                        ctx = ctx,
+                        label = g,
+                        bgColor = UiColors.SURFACE,
+                        textColor = UiColors.TEXT_SECONDARY,
+                        textSizeSp = 10.5f * config.textScale,
+                        borderColor = UiColors.BORDER_SUBTLE,
+                        radiusDp = 12,
+                        padHDp = 9,
+                        padVDp = 4,
+                    ),
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = ctx.dp(5)
+                        marginEnd = ctx.dp(6)
                     },
                 )
             }
-            genrePillsRow.visibility = View.VISIBLE
+            genrePillsScroll.visibility = View.VISIBLE
         } else {
-            genrePillsRow.visibility = View.GONE
+            genrePillsScroll.visibility = View.GONE
         }
 
         val creditParts = buildList {
             if (m.director.isNotEmpty()) add("Dir. ${m.director.take(2).joinToString(", ")}")
-            if (m.cast.isNotEmpty()) add("Cast: ${m.cast.take(3).joinToString(", ")}")
+            if (m.cast.isNotEmpty()) add("Cast: ${m.cast.take(4).joinToString(", ")}")
         }
         if (creditParts.isNotEmpty()) {
             creditsView.text = creditParts.joinToString("  ·  ")
@@ -350,8 +476,12 @@ class DetailPage(
             creditsView.visibility = View.GONE
         }
 
+        val hasDesc = !m.description.isNullOrBlank()
         descriptionView.text = m.description.orEmpty()
-        descriptionView.visibility = if (m.description.isNullOrBlank()) View.GONE else View.VISIBLE
+        descriptionView.visibility = if (hasDesc) View.VISIBLE else View.GONE
+        if (!config.isCar) {
+            synopsisCard.visibility = if (hasDesc || creditParts.isNotEmpty()) View.VISIBLE else View.GONE
+        }
 
         libraryButton.visibility = View.VISIBLE
         updateLibraryButton(repo.isInLibrary(m.id))
@@ -359,6 +489,7 @@ class DetailPage(
         if (!m.hasSeriesEpisodes()) {
             watchButton.visibility = View.VISIBLE
             watchedButton.visibility = View.VISIBLE
+            phoneSecondarySpacer.visibility = View.VISIBLE
             updateWatchLabel()
             updateWatchedButton(repo.progress.isVideoWatched(m.id))
             seasonsView.visibility = View.GONE
@@ -366,6 +497,7 @@ class DetailPage(
         } else {
             watchButton.visibility = View.GONE
             watchedButton.visibility = View.GONE
+            phoneSecondarySpacer.visibility = View.GONE
             seasons = m.seasons()
             val latest = repo.progress.latestForMeta(m.id)
             val resumeSeason = latest?.videoId?.split(':')?.getOrNull(1)?.toIntOrNull()
@@ -380,30 +512,38 @@ class DetailPage(
     private fun updateWatchLabel() {
         val latest = repo.progress.latestForMeta(metaId)
         val resumeSec = if (latest != null && latest.positionMs >= 3_000L) latest.positionMs / 1000L else 0L
-        watchButton.text = if (resumeSec > 0L) "▶ Resume · ${Gestures.clock(resumeSec)}" else "▶ Watch"
+        watchButton.text = if (resumeSec > 0L) "▶  Resume · ${Gestures.clock(resumeSec)}" else "▶  Watch"
     }
 
     private fun updateLibraryButton(inLibrary: Boolean) {
         libraryButton.text = if (inLibrary) "✓ ${ctx.getString(R.string.in_library)}" else ctx.getString(R.string.add_to_library)
         libraryButton.setTextColor(if (inLibrary) UiColors.BADGE_GREEN_TEXT else UiColors.TEXT_PRIMARY)
-        libraryButton.background = roundedBg(
-            fillColor = if (inLibrary) UiColors.BADGE_GREEN_BG else UiColors.SURFACE_ELEVATED,
-            radiusDp = 10,
-            context = ctx,
-            strokeColor = if (inLibrary) UiColors.BADGE_GREEN_TEXT else UiColors.BORDER,
-            strokeDp = 1,
+        libraryButton.background = pressableBg(
+            roundedBg(
+                fillColor = if (inLibrary) UiColors.BADGE_GREEN_BG else UiColors.SURFACE_ELEVATED,
+                radiusDp = 12,
+                context = ctx,
+                strokeColor = if (inLibrary) UiColors.BADGE_GREEN_TEXT else UiColors.BORDER,
+                strokeDp = 1,
+            ),
+            12,
+            ctx,
         )
     }
 
     private fun updateWatchedButton(isWatched: Boolean) {
         watchedButton.text = if (isWatched) "✓ ${ctx.getString(R.string.watched)}" else ctx.getString(R.string.mark_watched)
         watchedButton.setTextColor(if (isWatched) UiColors.ACCENT_LIGHT else UiColors.TEXT_SECONDARY)
-        watchedButton.background = roundedBg(
-            fillColor = if (isWatched) UiColors.BADGE_VIOLET_BG else UiColors.SURFACE_ELEVATED,
-            radiusDp = 10,
-            context = ctx,
-            strokeColor = if (isWatched) UiColors.ACCENT else UiColors.BORDER,
-            strokeDp = 1,
+        watchedButton.background = pressableBg(
+            roundedBg(
+                fillColor = if (isWatched) UiColors.BADGE_VIOLET_BG else UiColors.SURFACE_ELEVATED,
+                radiusDp = 12,
+                context = ctx,
+                strokeColor = if (isWatched) UiColors.ACCENT else UiColors.BORDER,
+                strokeDp = 1,
+            ),
+            12,
+            ctx,
         )
     }
 
@@ -429,9 +569,9 @@ class DetailPage(
             gravity = Gravity.CENTER_VERTICAL
             tag = "episode:${ep.id}"
             contentDescription = "episode:${ep.id} ${ep.fullLabel()}"
-            background = cardBg(ctx, radiusDp = 10, selected = frac > 0.01f)
+            background = cardBg(ctx, radiusDp = 12, selected = frac > 0.01f)
             minimumHeight = ctx.dp(config.minTouchDp)
-            setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
+            setPadding(ctx.dp(10), ctx.dp(9), ctx.dp(8), ctx.dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -439,6 +579,8 @@ class DetailPage(
             setOnClickListener { navigator.openStreams(m, ep) }
         }
 
+        val thumbW = ctx.dp(108)
+        val thumbH = ctx.dp(62)
         val thumbFrame = FrameLayout(ctx).apply {
             background = roundedBg(UiColors.PLACEHOLDER, 8, ctx)
             clipToOutline = true
@@ -454,7 +596,7 @@ class DetailPage(
                 ImageView(ctx).apply {
                     setImageResource(R.drawable.ic_check_circle)
                     setColorFilter(UiColors.BADGE_GREEN_TEXT)
-                    background = roundedBg(0xD90B0A12.toInt(), 10, ctx)
+                    background = roundedBg(0xD90A0912.toInt(), 10, ctx)
                     setPadding(ctx.dp(2), ctx.dp(2), ctx.dp(2), ctx.dp(2))
                 },
                 FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.TOP or Gravity.END).apply {
@@ -464,11 +606,11 @@ class DetailPage(
         }
         if (frac > 0.01f) {
             val track = FrameLayout(ctx).apply { setBackgroundColor(0x99000000.toInt()) }
-            val fill = View(ctx).apply { setBackgroundColor(UiColors.ACCENT) }
-            track.addView(fill, FrameLayout.LayoutParams(ctx.dp((92 * frac).toInt().coerceAtLeast(4)), FrameLayout.LayoutParams.MATCH_PARENT))
+            val fill = View(ctx).apply { setBackgroundColor(UiColors.ACCENT_START) }
+            track.addView(fill, FrameLayout.LayoutParams(ctx.dp((108 * frac).toInt().coerceAtLeast(4)), FrameLayout.LayoutParams.MATCH_PARENT))
             thumbFrame.addView(track, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.dp(3), Gravity.BOTTOM))
         }
-        row.addView(thumbFrame, LinearLayout.LayoutParams(ctx.dp(92), ctx.dp(54)))
+        row.addView(thumbFrame, LinearLayout.LayoutParams(thumbW, thumbH))
 
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -481,6 +623,7 @@ class DetailPage(
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
         })
         ep.displayAirDate?.let { date ->
             col.addView(TextView(ctx).apply {
@@ -488,6 +631,7 @@ class DetailPage(
                 setTextColor(UiColors.ACCENT_LIGHT)
                 textSize = 10.5f * config.textScale
                 maxLines = 1
+                setPadding(0, ctx.dp(2), 0, 0)
             })
         }
         val epOverview = ep.displayOverview
@@ -498,7 +642,7 @@ class DetailPage(
                 textSize = 11.5f * config.textScale
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, ctx.dp(2), 0, 0)
+                setPadding(0, ctx.dp(3), 0, 0)
             })
         }
         row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -544,8 +688,8 @@ class DetailPage(
                 includeFontPadding = false
                 setSingleLine(true)
                 gravity = Gravity.CENTER
-                minHeight = ctx.dp(if (config.isCar) 40 else 36)
-                setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(8))
+                minHeight = ctx.dp(if (config.isCar) 38 else 36)
+                setPadding(ctx.dp(16), ctx.dp(7), ctx.dp(16), ctx.dp(7))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
@@ -565,7 +709,11 @@ class DetailPage(
             holder.tv.background = if (selected) {
                 accentButtonBg(ctx, 18)
             } else {
-                roundedBg(UiColors.SURFACE_ELEVATED, 18, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
+                pressableBg(
+                    roundedBg(UiColors.SURFACE_ELEVATED, 18, ctx, strokeColor = UiColors.BORDER_SUBTLE, strokeDp = 1),
+                    18,
+                    ctx,
+                )
             }
             holder.tv.setOnClickListener {
                 selectedSeason = s

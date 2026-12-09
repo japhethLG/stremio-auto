@@ -60,7 +60,7 @@ data class BoardCardItem(
 class PosterImageView(context: Context) : ImageView(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = (w * 1.45f).toInt().coerceAtLeast(1)
+        val h = (w * 1.48f).toInt().coerceAtLeast(1)
         setMeasuredDimension(w, h)
     }
 }
@@ -96,7 +96,7 @@ class BoardPage(
         contentDescription = "Catalog tabs"
         layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
         clipToPadding = false
-        setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+        setPadding(ctx.dp(12), ctx.dp(7), ctx.dp(12), ctx.dp(7))
     }
 
     private val subFiltersView = RecyclerView(ctx).apply {
@@ -110,10 +110,10 @@ class BoardPage(
 
     private val headerContainer = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(UiColors.SURFACE)
+        setBackgroundColor(0xB80F0D1D.toInt())
         addView(chipsView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(subFiltersView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(View(ctx).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(1)))
+        addView(View(ctx).apply { setBackgroundColor(UiColors.BORDER_SUBTLE) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(1)))
     }
 
     private val gridManager = GridLayoutManager(ctx, 3)
@@ -123,7 +123,7 @@ class BoardPage(
         contentDescription = "Catalog posters"
         layoutManager = gridManager
         clipToPadding = false
-        setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(16))
+        setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(20))
         addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val wDp = (v.width / resources.displayMetrics.density).toInt()
             if (wDp > 0) {
@@ -164,7 +164,7 @@ class BoardPage(
 
     override val view: View = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(UiColors.BG)
+        background = appBackground(ctx)
         tag = "page:board"
         addView(headerContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(contentFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -469,13 +469,13 @@ class BoardPage(
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChipVH {
             val tv = TextView(ctx).apply {
-                textSize = 12.5f * config.textScale
+                textSize = 12f * config.textScale
                 typeface = Typeface.DEFAULT_BOLD
                 includeFontPadding = false
                 setSingleLine(true)
                 gravity = Gravity.CENTER
-                minHeight = ctx.dp(if (config.isCar) 40 else 36)
-                setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(8))
+                minHeight = ctx.dp(if (config.isCar) 38 else 34)
+                setPadding(ctx.dp(15), ctx.dp(6), ctx.dp(15), ctx.dp(6))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
@@ -494,9 +494,13 @@ class BoardPage(
             holder.tv.contentDescription = chip.label
             holder.tv.setTextColor(if (selected) Color.WHITE else UiColors.TEXT_SECONDARY)
             holder.tv.background = if (selected) {
-                accentButtonBg(ctx, 20)
+                accentButtonBg(ctx, 18)
             } else {
-                roundedBg(UiColors.SURFACE_ELEVATED, 20, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
+                pressableBg(
+                    roundedBg(Color.parseColor("#19162D"), 18, ctx, strokeColor = UiColors.BORDER_SUBTLE, strokeDp = 1),
+                    18,
+                    ctx,
+                )
             }
             holder.tv.setOnClickListener { selectChipByKey(chip.key) }
         }
@@ -509,13 +513,13 @@ class BoardPage(
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SubFilterVH {
             val tv = TextView(ctx).apply {
-                textSize = 11.5f * config.textScale
+                textSize = 11f * config.textScale
                 typeface = Typeface.DEFAULT_BOLD
                 includeFontPadding = false
                 setSingleLine(true)
                 gravity = Gravity.CENTER
-                minHeight = ctx.dp(if (config.isCar) 32 else 30)
-                setPadding(ctx.dp(12), ctx.dp(5), ctx.dp(12), ctx.dp(5))
+                minHeight = ctx.dp(if (config.isCar) 30 else 28)
+                setPadding(ctx.dp(12), ctx.dp(4), ctx.dp(12), ctx.dp(4))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
@@ -533,12 +537,16 @@ class BoardPage(
             holder.tv.tag = f.tag
             holder.tv.contentDescription = f.label
             holder.tv.setTextColor(if (selected) UiColors.ACCENT_LIGHT else UiColors.TEXT_MUTED)
-            holder.tv.background = roundedBg(
-                fillColor = if (selected) UiColors.BADGE_VIOLET_BG else UiColors.BG,
-                radiusDp = 14,
-                context = ctx,
-                strokeColor = if (selected) UiColors.ACCENT else UiColors.BORDER,
-                strokeDp = 1,
+            holder.tv.background = pressableBg(
+                roundedBg(
+                    fillColor = if (selected) UiColors.BADGE_VIOLET_BG else Color.TRANSPARENT,
+                    radiusDp = 14,
+                    context = ctx,
+                    strokeColor = if (selected) UiColors.ACCENT else UiColors.BORDER_SUBTLE,
+                    strokeDp = 1,
+                ),
+                14,
+                ctx,
             )
             holder.tv.setOnClickListener {
                 if (selectedSubFilter == f.value) return@setOnClickListener
@@ -558,14 +566,15 @@ class BoardPage(
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CardVH {
             val root = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(8))
+                setPadding(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(10))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.MATCH_PARENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                 )
             }
+            // Clean Stremio borderless rounded poster artwork
             val posterFrame = FrameLayout(ctx).apply {
-                background = roundedBg(UiColors.PLACEHOLDER, 10, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
+                background = roundedBg(UiColors.PLACEHOLDER, 10, ctx)
                 clipToOutline = true
             }
             val img = PosterImageView(ctx).apply {
@@ -573,23 +582,23 @@ class BoardPage(
             }
             val bottomScrim = View(ctx).apply {
                 background = gradientBg(
-                    colors = intArrayOf(0x000B0A12, 0xCC0B0A12.toInt()),
+                    colors = intArrayOf(0x000A0912, 0x880A0912.toInt()),
                     orientation = GradientDrawable.Orientation.TOP_BOTTOM,
                 )
             }
             val ratingBadge = TextView(ctx).apply {
                 setTextColor(UiColors.BADGE_GOLD_TEXT)
-                textSize = 10f * config.textScale
+                textSize = 9.5f * config.textScale
                 typeface = Typeface.DEFAULT_BOLD
                 includeFontPadding = false
-                background = roundedBg(0xD9151324.toInt(), 8, ctx, strokeColor = UiColors.BADGE_GOLD_BG, strokeDp = 1)
-                setPadding(ctx.dp(6), ctx.dp(2), ctx.dp(6), ctx.dp(2))
+                background = roundedBg(0xC40A0912.toInt(), 6, ctx)
+                setPadding(ctx.dp(5), ctx.dp(2), ctx.dp(5), ctx.dp(2))
                 visibility = View.GONE
             }
             val watchedBadge = ImageView(ctx).apply {
                 setImageResource(R.drawable.ic_check_circle)
                 setColorFilter(UiColors.BADGE_GREEN_TEXT)
-                background = roundedBg(0xD90B0A12.toInt(), 12, ctx)
+                background = roundedBg(0xCC0A0912.toInt(), 11, ctx)
                 setPadding(ctx.dp(2), ctx.dp(2), ctx.dp(2), ctx.dp(2))
                 visibility = View.GONE
             }
@@ -597,40 +606,31 @@ class BoardPage(
                 setImageResource(R.drawable.ic_close)
                 setColorFilter(Color.WHITE)
                 contentDescription = "Dismiss from Continue Watching"
-                background = roundedBg(0xCC151324.toInt(), 14, ctx)
+                background = roundedBg(0xCC131123.toInt(), 13, ctx)
                 setPadding(ctx.dp(4), ctx.dp(4), ctx.dp(4), ctx.dp(4))
                 visibility = View.GONE
             }
-            val yearBadge = TextView(ctx).apply {
-                setTextColor(Color.WHITE)
-                textSize = 9.5f * config.textScale
-                typeface = Typeface.DEFAULT_BOLD
-                includeFontPadding = false
-                background = roundedBg(0xB30B0A12.toInt(), 6, ctx)
-                setPadding(ctx.dp(5), ctx.dp(2), ctx.dp(5), ctx.dp(2))
-                visibility = View.GONE
-            }
             val barTrack = FrameLayout(ctx).apply {
-                setBackgroundColor(0x99000000.toInt())
+                setBackgroundColor(0x88000000.toInt())
                 visibility = View.GONE
             }
             val barFill = View(ctx).apply {
-                setBackgroundColor(UiColors.ACCENT)
+                setBackgroundColor(UiColors.ACCENT_START)
             }
             barTrack.addView(barFill, FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT))
 
             posterFrame.addView(img, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-            posterFrame.addView(bottomScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.dp(48), Gravity.BOTTOM))
+            posterFrame.addView(bottomScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.dp(34), Gravity.BOTTOM))
             posterFrame.addView(
                 ratingBadge,
                 FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-                    setMargins(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
+                    setMargins(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(5))
                 },
             )
             posterFrame.addView(
                 watchedBadge,
-                FrameLayout.LayoutParams(ctx.dp(22), ctx.dp(22), Gravity.TOP or Gravity.START).apply {
-                    setMargins(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
+                FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.TOP or Gravity.START).apply {
+                    setMargins(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(5))
                 },
             )
             posterFrame.addView(
@@ -639,34 +639,30 @@ class BoardPage(
                     setMargins(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(5))
                 },
             )
-            posterFrame.addView(
-                yearBadge,
-                FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
-                    setMargins(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(8))
-                },
-            )
-            posterFrame.addView(barTrack, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.dp(4), Gravity.BOTTOM))
+            posterFrame.addView(barTrack, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.dp(3), Gravity.BOTTOM))
 
             val title = TextView(ctx).apply {
                 setTextColor(UiColors.TEXT_PRIMARY)
-                textSize = 12.5f * config.textScale
+                textSize = 12f * config.textScale
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(ctx.dp(2), ctx.dp(6), ctx.dp(2), 0)
+                includeFontPadding = false
+                setPadding(ctx.dp(2), ctx.dp(7), ctx.dp(2), 0)
             }
             val sub = TextView(ctx).apply {
-                setTextColor(UiColors.ACCENT_LIGHT)
+                setTextColor(UiColors.TEXT_MUTED)
                 textSize = 10.5f * config.textScale
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
                 setPadding(ctx.dp(2), ctx.dp(2), ctx.dp(2), 0)
                 visibility = View.GONE
             }
             root.addView(posterFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             root.addView(title)
             root.addView(sub)
-            return CardVH(root, img, title, sub, ratingBadge, watchedBadge, dismissBtn, yearBadge, barTrack, barFill)
+            return CardVH(root, img, title, sub, ratingBadge, watchedBadge, dismissBtn, barTrack, barFill)
         }
 
         override fun onBindViewHolder(holder: CardVH, position: Int) {
@@ -684,7 +680,6 @@ class BoardPage(
                     refresh(preserveSelection = true, reloadCatalogIfSame = true)
                 }
                 holder.ratingBadge.visibility = View.GONE
-                holder.yearBadge.visibility = View.GONE
             } else {
                 holder.dismissBtn.visibility = View.GONE
                 if (!item.imdbRating.isNullOrBlank()) {
@@ -693,19 +688,15 @@ class BoardPage(
                 } else {
                     holder.ratingBadge.visibility = View.GONE
                 }
-                val yr = item.releaseInfo?.take(4)?.takeIf { it.isNotBlank() }
-                if (yr != null) {
-                    holder.yearBadge.text = yr
-                    holder.yearBadge.visibility = View.VISIBLE
-                } else {
-                    holder.yearBadge.visibility = View.GONE
-                }
             }
 
             holder.watchedBadge.visibility = if (repo.progress.isVideoWatched(item.id)) View.VISIBLE else View.GONE
 
-            if (!item.subtitle.isNullOrBlank()) {
-                holder.sub.text = item.subtitle
+            val yearText = item.releaseInfo?.take(4)?.takeIf { it.isNotBlank() }
+            val subText = item.subtitle ?: yearText
+            if (!subText.isNullOrBlank()) {
+                holder.sub.text = subText
+                holder.sub.setTextColor(if (cw != null) UiColors.ACCENT_LIGHT else UiColors.TEXT_MUTED)
                 holder.sub.visibility = View.VISIBLE
             } else {
                 holder.sub.visibility = View.GONE
@@ -733,7 +724,6 @@ class BoardPage(
         val ratingBadge: TextView,
         val watchedBadge: ImageView,
         val dismissBtn: ImageButton,
-        val yearBadge: TextView,
         val barTrack: FrameLayout,
         val barFill: View,
     ) : RecyclerView.ViewHolder(root)
