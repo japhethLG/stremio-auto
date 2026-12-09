@@ -1,4 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Stremio Auto</string>
+    <string name="open_car_to_play">Open Stremio Auto in the car to play</string>
+    <string name="open_car_to_control">Open Stremio Auto in the car to control</string>
+    <string name="phone_notice">Pick a stream here to play on your car screen</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next episode</string>
+    <string name="previous">Previous</string>
+    <string name="rewind_10">Rewind 10 s</string>
+    <string name="forward_10">Forward 10 s</string>
+    <string name="back">Back</string>
+    <string name="home">Home</string>
+    <string name="search">Search</string>
+    <string name="search_hint">Search movies and series</string>
+    <string name="tracks">Tracks</string>
+    <string name="settings">Settings</string>
+    <string name="audio_tracks">Audio</string>
+    <string name="subtitle_tracks">Subtitles</string>
+    <string name="subtitles_off">Off</string>
+    <string name="aspect_label">Video aspect</string>
+    <string name="subtitle_size_label">Subtitle size</string>
+    <string name="autoplay_next_label">Autoplay next episode</string>
+    <string name="keep_background_label">Keep playing in background</string>
+    <string name="resume_reconnect_label">Resume on car reconnect</string>
+    <string name="continue_watching">Continue watching</string>
+    <string name="driving_warning">Watching video while driving is dangerous and may be illegal. Use only while parked or by passengers.</string>
 </resources>

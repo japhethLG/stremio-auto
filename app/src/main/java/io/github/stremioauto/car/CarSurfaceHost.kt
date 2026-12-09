@@ -1,0 +1,348 @@
+package io.github.stremioauto.car
+
+import android.app.Presentation
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.View
+import android.widget.FrameLayout
+import io.github.stremioauto.AppGraph
+import io.github.stremioauto.CarLink
+import io.github.stremioauto.R
+import io.github.stremioauto.data.PlayRequest
+import io.github.stremioauto.data.Settings
+import io.github.stremioauto.player.CarPlayer
+import io.github.stremioauto.player.Gestures
+import io.github.stremioauto.player.SessionBridge
+import io.github.stremioauto.ui.Navigator
+import io.github.stremioauto.ui.UiConfig
+import io.github.stremioauto.ui.UiModeKind
+
+/**
+ * Owns the Android Auto VirtualDisplay + Presentation + View hierarchy + CarPlayer.
+ * Accepts a plain Context (no CarContext required) so instrumented E2E tests can attach
+ * an ImageReader surface directly to verify rendering, touch input, and ExoPlayer playback.
+ */
+class CarSurfaceHost(
+    context: Context,
+    private val onInvalidateTemplate: () -> Unit = {},
+) {
+    private val appContext = context.applicationContext
+    private val app = AppGraph.get(appContext)
+    private val ui = Handler(Looper.getMainLooper())
+
+    private var display: VirtualDisplay? = null
+    private var displaySize: List<Int>? = null
+    private var presentation: Presentation? = null
+
+    var rootView: FrameLayout? = null
+        private set
+    private var browseContainer: FrameLayout? = null
+    var navigator: Navigator? = null
+        private set
+    var player: CarPlayer? = null
+        private set
+    var playerPage: PlayerPage? = null
+        private set
+    private var sessionBridge: SessionBridge? = null
+
+    private var visibleArea: List<Int>? = null
+    private var stableArea: List<Int>? = null
+
+    // Drag-to-seek state in player (adapted from yt-auto)
+    private var dragSeeking = false
+    private var dragStartMs = 0L
+    private var dragFingerX = 0f
+    private var dragTargetMs = 0L
+    private val endDrag = Runnable {
+        if (dragSeeking) {
+            dragSeeking = false
+            player?.seekTo(dragTargetMs)
+            playerPage?.hideDragPreview()
+        }
+    }
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            Settings.KEY_ASPECT, Settings.KEY_SUBTITLE_SIZE -> ui.post { playerPage?.applyVisualSettings() }
+            Settings.KEY_AUDIO_LANG, Settings.KEY_SUBTITLE_LANG -> ui.post { player?.applyLanguagePreferences() }
+        }
+    }
+
+    val isAttached: Boolean get() = display != null && presentation != null
+    val inPlayer: Boolean get() = playerPage?.view?.visibility == View.VISIBLE
+    val isPlaying: Boolean get() = inPlayer && (player?.isPlaying == true)
+    val hasNextEpisode: Boolean get() = inPlayer && (playerPage?.hasNextEpisode == true)
+
+    fun currentPlayRequest(): PlayRequest? = if (inPlayer) player?.currentRequest else null
+
+    fun attach(surface: Surface, width: Int, height: Int, dpi: Int) {
+        CarLink.host = this
+        val size = listOf(width, height, dpi)
+        if (display != null && size == displaySize && presentation != null) {
+            display?.surface = surface
+            consumeQueuedPlayback()
+            return
+        }
+
+        val activeRequest = currentPlayRequest()
+        teardownPresentationOnly()
+
+        val dm = appContext.getSystemService(DisplayManager::class.java)
+        val vd = dm.createVirtualDisplay("stremio-auto", width, height, dpi, surface, 0)
+        display = vd
+        displaySize = size
+
+        if (player == null) {
+            val p = CarPlayer(appContext, app.settings)
+            player = p
+            sessionBridge = SessionBridge(
+                context = appContext,
+                player = p,
+                onNextEpisode = { playerPage?.playNextEpisodeNow() },
+                onPreviousAction = { p.seekTo(0L) },
+                onSearchQuery = { q -> showSearch(q) },
+                onPlayRequest = { req -> play(req) },
+            )
+            app.settings.registerListener(prefListener)
+        }
+
+        val pres = Presentation(appContext, vd.display, R.style.Theme_StremioAuto_Car)
+        val pCtx = pres.context
+        val root = FrameLayout(pCtx).apply { tag = "car:root" }
+        val browse = FrameLayout(pCtx).apply { tag = "car:browse" }
+
+        val uiConfig = UiConfig(
+            kind = UiModeKind.CAR,
+            onStream = { req -> play(req) },
+            onStackChanged = { onInvalidateTemplate() },
+        )
+        val nav = Navigator(pCtx, browse, uiConfig, app)
+        nav.openBoard()
+
+        val pp = PlayerPage(
+            ctx = pCtx,
+            app = app,
+            player = player!!,
+            onPlayStarted = { req -> sessionBridge?.publishRequest(req) },
+            onExitToStreams = { exitPlayer(popToDetail = false) },
+            onExitToDetail = { exitPlayer(popToDetail = true) },
+            onStateForTemplatesChanged = { onInvalidateTemplate() },
+        )
+        pp.view.visibility = View.GONE
+        pp.playerView.setOnClickListener { pp.toggleOverlay() }
+        pp.overlay.setOnClickListener { pp.toggleOverlay() }
+
+        root.addView(browse, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(pp.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        rootView = root
+        browseContainer = browse
+        navigator = nav
+        playerPage = pp
+        presentation = pres
+
+        fitToArea()
+        pres.setContentView(root)
+        pres.show()
+
+        if (activeRequest != null) {
+            play(activeRequest)
+        } else {
+            consumeQueuedPlayback()
+        }
+        onInvalidateTemplate()
+    }
+
+    private fun consumeQueuedPlayback() {
+        val queued = CarLink.consumePending()
+        if (queued != null) {
+            play(queued)
+            return
+        }
+        val recon = CarLink.reconnectRequest
+        if (recon != null && app.settings.resumeOnReconnect) {
+            CarLink.reconnectRequest = null
+            play(recon)
+        }
+    }
+
+    fun detachSurface() {
+        display?.surface = null
+        playerPage?.saveProgressNow()
+        if (!app.settings.keepPlayingInBackground) {
+            player?.pause()
+        }
+    }
+
+    fun play(request: PlayRequest) {
+        val pp = playerPage ?: return
+        browseContainer?.visibility = View.GONE
+        pp.view.visibility = View.VISIBLE
+        pp.start(request)
+        onInvalidateTemplate()
+    }
+
+    private fun exitPlayer(popToDetail: Boolean) {
+        val pp = playerPage ?: return
+        pp.view.visibility = View.GONE
+        browseContainer?.visibility = View.VISIBLE
+        sessionBridge?.clearPlayback()
+        if (popToDetail && navigator?.current?.pageId == "streams") {
+            navigator?.pop()
+        } else {
+            navigator?.current?.onShown()
+        }
+        onInvalidateTemplate()
+    }
+
+    fun back() {
+        if (inPlayer) {
+            playerPage?.handleBack()
+            return
+        }
+        navigator?.pop()
+    }
+
+    fun home() {
+        if (inPlayer) {
+            playerPage?.stopAndSave()
+            exitPlayer(popToDetail = false)
+        }
+        navigator?.popToRoot()
+    }
+
+    fun showSearch(query: String) {
+        if (inPlayer) {
+            playerPage?.stopAndSave()
+            exitPlayer(popToDetail = false)
+        }
+        navigator?.openSearch(query)
+    }
+
+    fun togglePlayPause() {
+        if (inPlayer) player?.toggle()
+    }
+
+    fun nextEpisode() {
+        if (inPlayer) playerPage?.playNextEpisodeNow()
+    }
+
+    fun setVisibleArea(rect: Rect) {
+        visibleArea = listOf(rect.left, rect.top, rect.right, rect.bottom)
+        fitToArea()
+    }
+
+    fun setStableArea(rect: Rect) {
+        stableArea = listOf(rect.left, rect.top, rect.right, rect.bottom)
+        fitToArea()
+    }
+
+    private fun fitToArea() {
+        val root = rootView ?: return
+        val size = displaySize ?: return
+        val (l, t, r, b) = SurfaceRules.contentBounds(size[0], size[1], visibleArea)
+        for (i in 0 until root.childCount) {
+            root.getChildAt(i).layoutParams = FrameLayout.LayoutParams(r - l, b - t).apply {
+                leftMargin = l
+                topMargin = t
+            }
+        }
+    }
+
+    fun click(x: Float, y: Float) {
+        val root = rootView ?: return
+        if (inPlayer) {
+            val pp = playerPage ?: return
+            if (pp.isCountdownVisible) {
+                pp.playPendingNextNow()
+                return
+            }
+            if (pp.errorPanel.visibility != View.VISIBLE) {
+                val barRect = pp.seekBarBoundsInRoot()
+                val seekMs = Gestures.barTapMs(x, y, barRect, player?.durationMs ?: 0L)
+                if (seekMs != null) {
+                    player?.seekTo(seekMs)
+                    pp.showOverlayTemporarily()
+                    return
+                }
+            }
+        }
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val ev = MotionEvent.obtain(now, now, action, x, y, 0)
+            root.dispatchTouchEvent(ev)
+            ev.recycle()
+        }
+    }
+
+    fun scroll(distanceX: Float, distanceY: Float) {
+        if (inPlayer) {
+            val p = player ?: return
+            val pp = playerPage ?: return
+            if (pp.errorPanel.visibility == View.VISIBLE) return
+            ui.removeCallbacks(endDrag)
+            if (!dragSeeking && Gestures.dragSeeks(true, p.durationMs, -distanceX, distanceY)) {
+                dragSeeking = true
+                dragStartMs = p.positionMs
+                dragFingerX = 0f
+            }
+            if (dragSeeking) {
+                val size = displaySize ?: return
+                val (l, _, r) = SurfaceRules.contentBounds(size[0], size[1], visibleArea)
+                val width = (r - l).toFloat().coerceAtLeast(1f)
+                dragFingerX -= distanceX
+                dragTargetMs = Gestures.dragTargetMs(dragStartMs, dragFingerX, width, p.durationMs)
+                pp.showDragPreview(dragTargetMs, p.durationMs, dragStartMs)
+                ui.postDelayed(endDrag, 300L)
+            }
+            return
+        }
+        navigator?.current?.scrollBy(distanceX.toInt(), distanceY.toInt())
+    }
+
+    fun scale(focusX: Float, focusY: Float, scaleFactor: Float) {
+        if (!inPlayer) return
+        val size = displaySize ?: return
+        val (l, t, r, b) = SurfaceRules.contentBounds(size[0], size[1], visibleArea)
+        val rect = listOf(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+        val skip = Gestures.doubleTapSkip(true, scaleFactor, focusX, focusY, rect)
+        if (skip != 0) {
+            playerPage?.seekAndShowSkip(skip)
+        }
+    }
+
+    private fun teardownPresentationOnly() {
+        ui.removeCallbacks(endDrag)
+        dragSeeking = false
+        playerPage?.release()
+        playerPage = null
+        navigator?.releaseAll()
+        navigator = null
+        presentation?.dismiss()
+        presentation = null
+        display?.release()
+        display = null
+        displaySize = null
+        rootView = null
+        browseContainer = null
+    }
+
+    fun release() {
+        playerPage?.saveProgressNow()
+        teardownPresentationOnly()
+        app.settings.unregisterListener(prefListener)
+        sessionBridge?.release()
+        sessionBridge = null
+        player?.release()
+        player = null
+        if (CarLink.host === this) CarLink.host = null
+    }
+}
