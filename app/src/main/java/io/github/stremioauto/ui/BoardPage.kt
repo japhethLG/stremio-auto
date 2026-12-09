@@ -141,10 +141,10 @@ class BoardPage(
     }
 
     override fun onShown() {
-        refresh(preserveSelection = loadedOnce)
+        refresh(preserveSelection = loadedOnce, reloadCatalogIfSame = !loadedOnce)
     }
 
-    fun refresh(preserveSelection: Boolean = true) {
+    fun refresh(preserveSelection: Boolean = true, reloadCatalogIfSame: Boolean = true) {
         loadJob?.cancel()
         loadJob = scope.launch {
             if (!loadedOnce) showLoading()
@@ -158,11 +158,12 @@ class BoardPage(
                     if (signedIn) add(BoardChip.Library)
                     addAll(AddonClient.boardCatalogs(addons).map { BoardChip.Catalog(it) })
                 }
+                val prevKey = selectedKey
                 chips = newChips
                 loadedOnce = true
 
                 val targetKey = when {
-                    preserveSelection && selectedKey != null && newChips.any { it.key == selectedKey } -> selectedKey
+                    preserveSelection && prevKey != null && newChips.any { it.key == prevKey } -> prevKey
                     else -> newChips.firstOrNull()?.key
                 }
                 selectedKey = targetKey
@@ -170,7 +171,10 @@ class BoardPage(
 
                 val active = newChips.firstOrNull { it.key == targetKey }
                 if (active != null) {
-                    loadChipContent(active)
+                    val isSameCatalog = active is BoardChip.Catalog && targetKey == prevKey && cards.isNotEmpty()
+                    if (reloadCatalogIfSame || !isSameCatalog) {
+                        loadChipContent(active)
+                    }
                 } else {
                     cards.clear()
                     cardAdapter.notifyDataSetChanged()

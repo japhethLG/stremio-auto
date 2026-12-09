@@ -92,7 +92,10 @@ class CarSurfaceHost(
             return
         }
 
-        val activeRequest = currentPlayRequest()
+        val activeRequest = currentPlayRequest()?.let { req ->
+            val pos = player?.positionMs ?: req.startPositionMs
+            req.copy(startPositionMs = pos)
+        }
         teardownPresentationOnly()
 
         val dm = appContext.getSystemService(DisplayManager::class.java)
@@ -137,7 +140,6 @@ class CarSurfaceHost(
             onStateForTemplatesChanged = { onInvalidateTemplate() },
         )
         pp.view.visibility = View.GONE
-        pp.playerView.setOnClickListener { pp.toggleOverlay() }
         pp.overlay.setOnClickListener { pp.toggleOverlay() }
 
         root.addView(browse, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))

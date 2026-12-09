@@ -271,9 +271,17 @@ class PlayerPage(
     val isCountdownVisible: Boolean get() = countdownPanel.visibility == View.VISIBLE
     val hasNextEpisode: Boolean get() = currentRequest?.nextEpisode() != null
 
+    private val tapCatcher: View = View(ctx).apply {
+        tag = "player:tap_catcher"
+        isClickable = true
+        setBackgroundColor(Color.TRANSPARENT)
+        setOnClickListener { toggleOverlay() }
+    }
+
     init {
         view.tag = "page:player"
         playerView.player = player.exoPlayer
+        view.addView(tapCatcher, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         view.addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         view.addView(bufferingSpinner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         view.addView(skipBubble, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
