@@ -1,0 +1,161 @@
+package io.github.stremioauto.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+
+class ApiException(message: String, val code: Int = 0) : IOException(message)
+
+data class LoginResult(
+    val authKey: String,
+    val email: String,
+)
+
+class StremioApi(
+    private val http: OkHttpClient,
+    private val apiBaseProvider: () -> String,
+) {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private fun base(): String = apiBaseProvider().trim().trimEnd('/')
+
+    private suspend fun postApi(endpoint: String, body: JsonObject): JsonElement =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${base()}/api/$endpoint")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (text.isBlank()) {
+                    if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code}", resp.code)
+                    throw ApiException("Empty response from server")
+                }
+                val root = runCatching { stremioJson.parseToJsonElement(text).jsonObject }
+                    .getOrElse {
+                        throw ApiException("HTTP ${resp.code}: invalid JSON", resp.code)
+                    }
+                val error = root["error"] as? JsonObject
+                if (error != null) {
+                    val msg = error["message"]?.jsonPrimitive?.contentOrNull ?: "Request failed"
+                    val code = error["code"]?.jsonPrimitive?.intOrNull ?: resp.code
+                    throw ApiException(msg, code)
+                }
+                if (!resp.isSuccessful) {
+                    throw ApiException("HTTP ${resp.code}", resp.code)
+                }
+                root["result"] ?: throw ApiException("Missing result in response")
+            }
+        }
+
+    suspend fun login(email: String, password: String): LoginResult {
+        val body = buildJsonObject {
+            put("type", "Login")
+            put("email", email)
+            put("password", password)
+            put("facebook", false)
+        }
+        val result = postApi("login", body).jsonObject
+        val authKey = result["authKey"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: throw ApiException("Missing authKey")
+        val userEmail = (result["user"] as? JsonObject)
+            ?.get("email")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: email
+        return LoginResult(authKey = authKey, email = userEmail)
+    }
+
+    suspend fun logout(authKey: String) {
+        val body = buildJsonObject {
+            put("type", "Logout")
+            put("authKey", authKey)
+        }
+        runCatching { postApi("logout", body) }
+    }
+
+    suspend fun addonCollectionGet(authKey: String?): List<AddonDescriptor> {
+        val body = buildJsonObject {
+            put("type", "AddonCollectionGet")
+            put("authKey", authKey?.let { JsonPrimitive(it) } ?: JsonPrimitive(null as String?))
+            put("update", true)
+        }
+        val result = postApi("addonCollectionGet", body).jsonObject
+        val addonsEl = result["addons"] as? JsonArray ?: return emptyList()
+        return addonsEl.mapNotNull { el ->
+            runCatching { stremioJson.decodeFromJsonElement<AddonDescriptor>(el) }.getOrNull()
+        }
+    }
+
+    suspend fun datastoreGetLibrary(authKey: String): List<LibraryItem> {
+        val body = buildJsonObject {
+            put("authKey", authKey)
+            put("collection", "libraryItem")
+            put("ids", JsonArray(emptyList()))
+            put("all", true)
+        }
+        val result = postApi("datastoreGet", body)
+        val arr = result as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            runCatching { stremioJson.decodeFromJsonElement<LibraryItem>(el) }.getOrNull()
+        }
+    }
+
+    suspend fun fetchManifest(manifestUrl: String): AddonDescriptor = withContext(Dispatchers.IO) {
+        val normalized = normalizeManifestUrl(manifestUrl)
+        val req = Request.Builder().url(normalized).get().build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code} loading manifest", resp.code)
+            val text = resp.body?.string().orEmpty()
+            val manifest = runCatching { stremioJson.decodeFromString<Manifest>(text) }
+                .getOrElse { throw ApiException("Invalid addon manifest: ${it.message}") }
+            if (manifest.id.isBlank() || manifest.name.isBlank()) {
+                throw ApiException("Addon manifest is missing id or name")
+            }
+            AddonDescriptor(transportUrl = normalized, manifest = manifest)
+        }
+    }
+
+    suspend fun checkStreamingServer(serverUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val base = serverUrl.trim().trimEnd('/')
+        if (base.isEmpty()) return@withContext false
+        runCatching {
+            val req = Request.Builder().url("$base/settings").get().build()
+            http.newCall(req).execute().use { it.code == 200 }
+        }.getOrDefault(false)
+    }
+
+    companion object {
+        fun normalizeManifestUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) throw ApiException("Addon URL is empty")
+            val withScheme = when {
+                trimmed.startsWith("stremio://", ignoreCase = true) -> "https://" + trimmed.substring("stremio://".length)
+                trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                else -> "https://$trimmed"
+            }
+            return if (withScheme.endsWith("/manifest.json", ignoreCase = true)) {
+                withScheme
+            } else {
+                withScheme.trimEnd('/') + "/manifest.json"
+            }
+        }
+    }
+}

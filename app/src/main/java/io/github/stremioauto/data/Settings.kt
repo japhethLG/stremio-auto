@@ -1,0 +1,155 @@
+package io.github.stremioauto.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import io.github.stremioauto.BuildConfig
+import kotlinx.serialization.encodeToString
+import java.util.Locale
+
+enum class VideoAspect(val key: String, val label: String) {
+    FIT("fit", "Fit"),
+    ZOOM("zoom", "Fill (Crop)"),
+    STRETCH("stretch", "Stretch");
+
+    companion object {
+        fun fromKey(key: String?): VideoAspect = entries.firstOrNull { it.key == key } ?: FIT
+    }
+}
+
+enum class SubtitleSize(val key: String, val label: String, val fraction: Float) {
+    SMALL("small", "Small", 0.045f),
+    NORMAL("normal", "Normal", 0.06f),
+    LARGE("large", "Large", 0.08f);
+
+    companion object {
+        fun fromKey(key: String?): SubtitleSize = entries.firstOrNull { it.key == key } ?: NORMAL
+    }
+}
+
+class Settings(private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+
+    var apiBase: String
+        get() {
+            if (!BuildConfig.DEBUG) return DEFAULT_API_BASE
+            return prefs.getString(KEY_API_BASE, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_API_BASE
+        }
+        set(value) {
+            if (BuildConfig.DEBUG) {
+                prefs.edit().putString(KEY_API_BASE, value.trim().ifBlank { null }).apply()
+            }
+        }
+
+    var serverUrl: String
+        get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+        set(value) {
+            prefs.edit().putString(KEY_SERVER_URL, value.trim().ifBlank { DEFAULT_SERVER_URL }).apply()
+        }
+
+    var aspect: VideoAspect
+        get() = VideoAspect.fromKey(prefs.getString(KEY_ASPECT, VideoAspect.FIT.key))
+        set(value) { prefs.edit().putString(KEY_ASPECT, value.key).apply() }
+
+    var subtitleSize: SubtitleSize
+        get() = SubtitleSize.fromKey(prefs.getString(KEY_SUBTITLE_SIZE, SubtitleSize.NORMAL.key))
+        set(value) { prefs.edit().putString(KEY_SUBTITLE_SIZE, value.key).apply() }
+
+    var preferredAudioLang: String
+        get() = prefs.getString(KEY_AUDIO_LANG, null) ?: Locale.getDefault().language.ifBlank { "en" }
+        set(value) { prefs.edit().putString(KEY_AUDIO_LANG, value.trim().lowercase()).apply() }
+
+    var preferredSubtitleLang: String
+        get() = prefs.getString(KEY_SUBTITLE_LANG, "off") ?: "off"
+        set(value) { prefs.edit().putString(KEY_SUBTITLE_LANG, value.trim().lowercase().ifBlank { "off" }).apply() }
+
+    var autoplayNext: Boolean
+        get() = prefs.getBoolean(KEY_AUTOPLAY_NEXT, true)
+        set(value) { prefs.edit().putBoolean(KEY_AUTOPLAY_NEXT, value).apply() }
+
+    var resumeOnReconnect: Boolean
+        get() = prefs.getBoolean(KEY_RESUME_RECONNECT, true)
+        set(value) { prefs.edit().putBoolean(KEY_RESUME_RECONNECT, value).apply() }
+
+    var keepPlayingInBackground: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_BACKGROUND, false)
+        set(value) { prefs.edit().putBoolean(KEY_KEEP_BACKGROUND, value).apply() }
+
+    var installIgnoredAt: Long
+        get() = prefs.getLong(KEY_INSTALL_IGNORED_AT, 0L)
+        set(value) { prefs.edit().putLong(KEY_INSTALL_IGNORED_AT, value).apply() }
+
+    var torrentServerWarned: Boolean
+        get() = prefs.getBoolean(KEY_TORRENT_WARNED, false)
+        set(value) { prefs.edit().putBoolean(KEY_TORRENT_WARNED, value).apply() }
+
+    fun customAddons(): List<AddonDescriptor> {
+        val raw = prefs.getString(KEY_CUSTOM_ADDONS, null) ?: return emptyList()
+        return runCatching { stremioJson.decodeFromString<List<AddonDescriptor>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun addCustomAddon(addon: AddonDescriptor) {
+        val updated = customAddons().filterNot { it.transportUrl == addon.transportUrl } + addon
+        val removed = removedAddonUrls().toMutableSet().apply { remove(addon.transportUrl) }
+        prefs.edit()
+            .putString(KEY_CUSTOM_ADDONS, stremioJson.encodeToString(updated))
+            .putStringSet(KEY_REMOVED_ADDONS, removed)
+            .apply()
+    }
+
+    fun removeAddon(transportUrl: String) {
+        val custom = customAddons()
+        val wasCustom = custom.any { it.transportUrl == transportUrl }
+        val updatedCustom = custom.filterNot { it.transportUrl == transportUrl }
+        val removed = removedAddonUrls().toMutableSet()
+        if (!wasCustom) removed.add(transportUrl)
+        prefs.edit()
+            .putString(KEY_CUSTOM_ADDONS, stremioJson.encodeToString(updatedCustom))
+            .putStringSet(KEY_REMOVED_ADDONS, removed)
+            .apply()
+    }
+
+    fun removedAddonUrls(): Set<String> = prefs.getStringSet(KEY_REMOVED_ADDONS, emptySet()).orEmpty()
+
+    fun resetAddons() {
+        prefs.edit()
+            .remove(KEY_CUSTOM_ADDONS)
+            .remove(KEY_REMOVED_ADDONS)
+            .apply()
+    }
+
+    var lastPlayRequestJson: String?
+        get() = prefs.getString(KEY_LAST_PLAY_REQUEST, null)
+        set(value) {
+            if (value == null) prefs.edit().remove(KEY_LAST_PLAY_REQUEST).apply()
+            else prefs.edit().putString(KEY_LAST_PLAY_REQUEST, value).apply()
+        }
+
+    fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    companion object {
+        const val PREFS_NAME = "stremio_auto_prefs"
+        const val DEFAULT_API_BASE = "https://api.strem.io"
+        const val DEFAULT_SERVER_URL = "http://127.0.0.1:11470"
+
+        const val KEY_API_BASE = "api_base"
+        const val KEY_SERVER_URL = "server_url"
+        const val KEY_ASPECT = "aspect"
+        const val KEY_SUBTITLE_SIZE = "subtitle_size"
+        const val KEY_AUDIO_LANG = "preferred_audio_lang"
+        const val KEY_SUBTITLE_LANG = "preferred_subtitle_lang"
+        const val KEY_AUTOPLAY_NEXT = "autoplay_next"
+        const val KEY_RESUME_RECONNECT = "resume_on_reconnect"
+        const val KEY_KEEP_BACKGROUND = "keep_playing_in_background"
+        const val KEY_INSTALL_IGNORED_AT = "install_ignored_at"
+        const val KEY_TORRENT_WARNED = "torrent_server_warned"
+        const val KEY_CUSTOM_ADDONS = "custom_addons"
+        const val KEY_REMOVED_ADDONS = "removed_addons"
+        const val KEY_LAST_PLAY_REQUEST = "last_play_request"
+    }
+}
