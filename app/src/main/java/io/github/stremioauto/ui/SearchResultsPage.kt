@@ -1,0 +1,210 @@
+package io.github.stremioauto.ui
+
+import android.content.Context
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import io.github.stremioauto.data.MetaPreview
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+class SearchResultsPage(
+    private val ctx: Context,
+    private val navigator: Navigator,
+    private val query: String,
+) : Page {
+    override val pageId: String = "search"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val config = navigator.config
+    private val repo = navigator.app.repository
+    private val imageLoader = navigator.app.imageLoader
+
+    private sealed class RowItem {
+        data class Header(val title: String) : RowItem()
+        data class Result(val meta: MetaPreview) : RowItem()
+    }
+
+    private val rows = mutableListOf<RowItem>()
+    private var job: Job? = null
+
+    private val headerTitle = TextView(ctx).apply {
+        tag = "search:title"
+        text = "Results for \"$query\""
+        setTextColor(UiColors.TEXT_PRIMARY)
+        textSize = 16f * config.textScale
+        setTypeface(null, Typeface.BOLD)
+        setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(8))
+    }
+
+    private val listView = RecyclerView(ctx).apply {
+        tag = "search:list"
+        layoutManager = LinearLayoutManager(ctx)
+        clipToPadding = false
+        setPadding(ctx.dp(12), ctx.dp(4), ctx.dp(12), ctx.dp(16))
+    }
+
+    private val loadingOverlay = makeLoadingView(ctx, "Searching…")
+    private val emptyText = TextView(ctx).apply {
+        text = "No results found for \"$query\""
+        setTextColor(UiColors.TEXT_SECONDARY)
+        textSize = 16f * config.textScale
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+    }
+    private val errorHolder = FrameLayout(ctx).apply { visibility = View.GONE }
+
+    private val contentFrame = FrameLayout(ctx).apply {
+        addView(listView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(loadingOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(emptyText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(errorHolder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    }
+
+    override val view: View = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(UiColors.BG)
+        tag = "page:search"
+        addView(headerTitle)
+        addView(contentFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private val adapter = Adapter()
+
+    init {
+        listView.adapter = adapter
+        load()
+    }
+
+    private fun load() {
+        job?.cancel()
+        loadingOverlay.visibility = View.VISIBLE
+        listView.visibility = View.GONE
+        emptyText.visibility = View.GONE
+        errorHolder.visibility = View.GONE
+        job = scope.launch {
+            try {
+                val groups = repo.search(query)
+                rows.clear()
+                for (g in groups) {
+                    rows.add(RowItem.Header(g.catalog.label))
+                    g.metas.forEach { rows.add(RowItem.Result(it)) }
+                }
+                adapter.notifyDataSetChanged()
+                loadingOverlay.visibility = View.GONE
+                if (rows.isEmpty()) {
+                    emptyText.visibility = View.VISIBLE
+                } else {
+                    listView.visibility = View.VISIBLE
+                }
+            } catch (t: Throwable) {
+                loadingOverlay.visibility = View.GONE
+                errorHolder.removeAllViews()
+                errorHolder.addView(makeErrorView(ctx, config, t.message ?: "Search failed") { load() })
+                errorHolder.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    override fun scrollBy(dx: Int, dy: Int) {
+        listView.scrollBy(0, dy)
+    }
+
+    override fun release() {
+        scope.cancel()
+    }
+
+    private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount(): Int = rows.size
+        override fun getItemViewType(position: Int): Int = when (rows[position]) {
+            is RowItem.Header -> 0
+            is RowItem.Result -> 1
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            return if (viewType == 0) {
+                val tv = TextView(ctx).apply {
+                    setTextColor(UiColors.ACCENT_LIGHT)
+                    textSize = 13f * config.textScale
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(ctx.dp(4), ctx.dp(12), ctx.dp(4), ctx.dp(6))
+                }
+                HeaderVH(tv)
+            } else {
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = roundedBg(UiColors.SURFACE, 8, ctx)
+                    setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+                    minimumHeight = ctx.dp(config.minTouchDp)
+                    layoutParams = RecyclerView.LayoutParams(
+                        RecyclerView.LayoutParams.MATCH_PARENT,
+                        RecyclerView.LayoutParams.WRAP_CONTENT,
+                    ).apply { bottomMargin = ctx.dp(8) }
+                }
+                val img = ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = roundedBg(UiColors.PLACEHOLDER, 6, ctx)
+                    clipToOutline = true
+                }
+                val col = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(ctx.dp(12), 0, 0, 0)
+                }
+                val title = TextView(ctx).apply {
+                    setTextColor(UiColors.TEXT_PRIMARY)
+                    textSize = 14.5f * config.textScale
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                val meta = TextView(ctx).apply {
+                    setTextColor(UiColors.TEXT_SECONDARY)
+                    textSize = 12f * config.textScale
+                    maxLines = 1
+                }
+                col.addView(title)
+                col.addView(meta)
+                row.addView(img, LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(70)))
+                row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                ResultVH(row, img, title, meta)
+            }
+        }
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            when (val item = rows[position]) {
+                is RowItem.Header -> (holder as HeaderVH).tv.text = item.title
+                is RowItem.Result -> {
+                    val vh = holder as ResultVH
+                    val m = item.meta
+                    vh.row.tag = "poster:${m.id}"
+                    vh.row.contentDescription = "poster:${m.id} ${m.name}"
+                    vh.title.text = m.name.ifBlank { m.id }
+                    val parts = listOfNotNull(
+                        m.type.replaceFirstChar { it.uppercase() },
+                        m.releaseInfo?.takeIf { it.isNotBlank() },
+                        m.imdbRating?.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                    )
+                    vh.meta.text = parts.joinToString(" · ")
+                    loadPoster(vh.img, m.poster, imageLoader)
+                    vh.row.setOnClickListener { navigator.openDetail(m) }
+                }
+            }
+        }
+    }
+
+    private class HeaderVH(val tv: TextView) : RecyclerView.ViewHolder(tv)
+    private class ResultVH(val row: LinearLayout, val img: ImageView, val title: TextView, val meta: TextView) : RecyclerView.ViewHolder(row)
+}
