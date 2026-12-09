@@ -156,6 +156,8 @@ class CarPlayer(
         private set
     var lastError: String? = null
         private set
+    var playbackSpeed: Float = 1.0f
+        private set
 
     val isPlaying: Boolean get() = exoPlayer.isPlaying
     val playbackState: Int get() = exoPlayer.playbackState
@@ -295,6 +297,7 @@ class CarPlayer(
             val mediaSource = mediaSourceFactory.createMediaSource(itemBuilder.build())
             exoPlayer.stop()
             exoPlayer.setMediaSource(mediaSource, request.startPositionMs.coerceAtLeast(0L))
+            exoPlayer.setPlaybackSpeed(playbackSpeed)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
             MediaService.startPlaybackForeground(
@@ -343,6 +346,20 @@ class CarPlayer(
 
     fun seekBy(deltaSec: Int) {
         seekTo(positionMs + deltaSec * 1000L)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        playbackSpeed = clamped
+        exoPlayer.setPlaybackSpeed(clamped)
+        listeners.toList().forEach { it.onStateChanged(exoPlayer.playbackState, exoPlayer.isPlaying) }
+    }
+
+    fun currentTorrentInfo(): Pair<String, Int>? {
+        if (currentPlayable?.needsServer != true) return null
+        val stream = currentRequest?.streamJson?.let { StreamItem.fromRawJson(it) } ?: return null
+        val hash = stream.infoHash?.takeIf { it.isNotBlank() } ?: return null
+        return hash to (stream.fileIdx ?: 0)
     }
 
     fun stop() {

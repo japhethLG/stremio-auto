@@ -84,8 +84,12 @@ class Navigator(
         }
     }
 
-    fun openBoard() {
-        replaceRoot(BoardPage(context, this))
+    fun openBoard(mode: BoardMode = BoardMode.HOME) {
+        replaceRoot(BoardPage(context, this, mode))
+    }
+
+    fun openAddons() {
+        replaceRoot(AddonsPage(context, this))
     }
 
     fun openSearch(query: String) {

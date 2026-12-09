@@ -17,6 +17,8 @@ import android.widget.TextView
 import io.github.stremioauto.data.SubtitleSize
 import io.github.stremioauto.data.VideoAspect
 import io.github.stremioauto.ui.UiColors
+import io.github.stremioauto.ui.accentButtonBg
+import io.github.stremioauto.ui.cardBg
 import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.roundedBg
 import kotlinx.coroutines.CancellationException
@@ -71,6 +73,7 @@ class SettingsActivity : Activity() {
             })
         }
         root.addView(header)
+        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -81,7 +84,7 @@ class SettingsActivity : Activity() {
         body.addView(sectionTitle("Stremio Account"))
         accountSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(UiColors.SURFACE, 10, this@SettingsActivity)
+            background = cardBg(this@SettingsActivity, 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         body.addView(accountSection)
@@ -91,7 +94,7 @@ class SettingsActivity : Activity() {
         body.addView(sectionTitle("Addons"))
         val addonsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(UiColors.SURFACE, 10, this@SettingsActivity)
+            background = cardBg(this@SettingsActivity, 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         addonsListContainer = LinearLayout(this).apply {
@@ -152,7 +155,7 @@ class SettingsActivity : Activity() {
         body.addView(sectionTitle("Streaming Server (Torrents)"))
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(UiColors.SURFACE, 10, this@SettingsActivity)
+            background = cardBg(this@SettingsActivity, 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         val serverInput = styledInput("http://127.0.0.1:11470", "settings:server_url").apply {
@@ -230,7 +233,7 @@ class SettingsActivity : Activity() {
         body.addView(sectionTitle("Playback & Car Preferences"))
         val playbackCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(UiColors.SURFACE, 10, this@SettingsActivity)
+            background = cardBg(this@SettingsActivity, 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
 
@@ -433,7 +436,7 @@ class SettingsActivity : Activity() {
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 14f
         isSingleLine = true
-        background = roundedBg(UiColors.SURFACE_ALT, 8, this@SettingsActivity)
+        background = roundedBg(UiColors.SURFACE_ELEVATED, 10, this@SettingsActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
         setPadding(dp(12), dp(10), dp(12), dp(10))
     }
 
@@ -443,7 +446,9 @@ class SettingsActivity : Activity() {
         contentDescription = label
         setTextColor(Color.WHITE)
         textSize = 14f
-        background = roundedBg(UiColors.ACCENT, 8, this@SettingsActivity)
+        setTypeface(null, Typeface.BOLD)
+        isAllCaps = false
+        background = accentButtonBg(this@SettingsActivity, 10)
         setPadding(dp(16), dp(8), dp(16), dp(8))
         setOnClickListener { onClick() }
     }
@@ -454,7 +459,9 @@ class SettingsActivity : Activity() {
         contentDescription = label
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 13.5f
-        background = roundedBg(UiColors.SURFACE_ALT, 8, this@SettingsActivity)
+        setTypeface(null, Typeface.BOLD)
+        isAllCaps = false
+        background = roundedBg(UiColors.SURFACE_ELEVATED, 10, this@SettingsActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
         setPadding(dp(14), dp(8), dp(14), dp(8))
         setOnClickListener { onClick() }
     }

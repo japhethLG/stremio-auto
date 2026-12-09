@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.stremioauto.R
 import io.github.stremioauto.data.MetaPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -45,16 +46,23 @@ class SearchResultsPage(
         tag = "search:title"
         text = "Results for \"$query\""
         setTextColor(UiColors.TEXT_PRIMARY)
-        textSize = 16f * config.textScale
+        textSize = 15.5f * config.textScale
         setTypeface(null, Typeface.BOLD)
-        setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(8))
+        setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(10))
+    }
+
+    private val headerContainer = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(UiColors.SURFACE)
+        addView(headerTitle)
+        addView(View(ctx).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(1)))
     }
 
     private val listView = RecyclerView(ctx).apply {
         tag = "search:list"
         layoutManager = LinearLayoutManager(ctx)
         clipToPadding = false
-        setPadding(ctx.dp(12), ctx.dp(4), ctx.dp(12), ctx.dp(16))
+        setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(12), ctx.dp(16))
     }
 
     private val loadingOverlay = makeLoadingView(ctx, "Searching…")
@@ -78,7 +86,7 @@ class SearchResultsPage(
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(UiColors.BG)
         tag = "page:search"
-        addView(headerTitle)
+        addView(headerContainer)
         addView(contentFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
@@ -140,16 +148,16 @@ class SearchResultsPage(
             return if (viewType == 0) {
                 val tv = TextView(ctx).apply {
                     setTextColor(UiColors.ACCENT_LIGHT)
-                    textSize = 13f * config.textScale
+                    textSize = 12.5f * config.textScale
                     setTypeface(null, Typeface.BOLD)
-                    setPadding(ctx.dp(4), ctx.dp(12), ctx.dp(4), ctx.dp(6))
+                    setPadding(ctx.dp(4), ctx.dp(10), ctx.dp(4), ctx.dp(5))
                 }
                 HeaderVH(tv)
             } else {
                 val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = roundedBg(UiColors.SURFACE, 8, ctx)
+                    background = cardBg(ctx, radiusDp = 10)
                     setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(12), ctx.dp(8))
                     minimumHeight = ctx.dp(config.minTouchDp)
                     layoutParams = RecyclerView.LayoutParams(
@@ -159,7 +167,7 @@ class SearchResultsPage(
                 }
                 val img = ImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    background = roundedBg(UiColors.PLACEHOLDER, 6, ctx)
+                    background = roundedBg(UiColors.PLACEHOLDER, 8, ctx)
                     clipToOutline = true
                 }
                 val col = LinearLayout(ctx).apply {
@@ -168,21 +176,29 @@ class SearchResultsPage(
                 }
                 val title = TextView(ctx).apply {
                     setTextColor(UiColors.TEXT_PRIMARY)
-                    textSize = 14.5f * config.textScale
+                    textSize = 14f * config.textScale
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                 }
-                val meta = TextView(ctx).apply {
-                    setTextColor(UiColors.TEXT_SECONDARY)
-                    textSize = 12f * config.textScale
-                    maxLines = 1
+                val badges = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, ctx.dp(4), 0, 0)
                 }
                 col.addView(title)
-                col.addView(meta)
+                col.addView(badges)
+                val watchedIcon = ImageView(ctx).apply {
+                    setImageResource(R.drawable.ic_check_circle)
+                    setColorFilter(UiColors.BADGE_GREEN_TEXT)
+                    visibility = View.GONE
+                }
                 row.addView(img, LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(70)))
                 row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                ResultVH(row, img, title, meta)
+                row.addView(watchedIcon, LinearLayout.LayoutParams(ctx.dp(20), ctx.dp(20)).apply {
+                    marginStart = ctx.dp(8)
+                })
+                ResultVH(row, img, title, badges, watchedIcon)
             }
         }
 
@@ -195,12 +211,21 @@ class SearchResultsPage(
                     vh.row.tag = "poster:${m.id}"
                     vh.row.contentDescription = "poster:${m.id} ${m.name}"
                     vh.title.text = m.name.ifBlank { m.id }
-                    val parts = listOfNotNull(
-                        m.type.replaceFirstChar { it.uppercase() },
-                        m.releaseInfo?.takeIf { it.isNotBlank() },
-                        m.imdbRating?.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                    )
-                    vh.meta.text = parts.joinToString(" · ")
+
+                    vh.badges.removeAllViews()
+                    fun addPill(label: String, bg: Int, fg: Int) {
+                        vh.badges.addView(
+                            pillBadge(ctx, label, bg, fg, textSizeSp = 10f * config.textScale),
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                                marginEnd = ctx.dp(5)
+                            },
+                        )
+                    }
+                    addPill(m.type.replaceFirstChar { it.uppercase() }, UiColors.BADGE_VIOLET_BG, UiColors.BADGE_VIOLET_TEXT)
+                    m.releaseInfo?.takeIf { it.isNotBlank() }?.let { addPill(it, UiColors.SURFACE_ELEVATED, UiColors.TEXT_SECONDARY) }
+                    m.imdbRating?.takeIf { it.isNotBlank() }?.let { addPill("★ $it", UiColors.BADGE_GOLD_BG, UiColors.BADGE_GOLD_TEXT) }
+
+                    vh.watchedIcon.visibility = if (repo.progress.isVideoWatched(m.id)) View.VISIBLE else View.GONE
                     loadPoster(vh.img, m.poster, imageLoader)
                     vh.row.setOnClickListener { navigator.openDetail(m) }
                 }
@@ -209,5 +234,11 @@ class SearchResultsPage(
     }
 
     private class HeaderVH(val tv: TextView) : RecyclerView.ViewHolder(tv)
-    private class ResultVH(val row: LinearLayout, val img: ImageView, val title: TextView, val meta: TextView) : RecyclerView.ViewHolder(row)
+    private class ResultVH(
+        val row: LinearLayout,
+        val img: ImageView,
+        val title: TextView,
+        val badges: LinearLayout,
+        val watchedIcon: ImageView,
+    ) : RecyclerView.ViewHolder(row)
 }

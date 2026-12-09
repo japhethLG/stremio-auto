@@ -20,7 +20,10 @@ import android.widget.SeekBar
 import android.widget.TextView
 import io.github.stremioauto.player.Gestures
 import io.github.stremioauto.ui.UiColors
+import io.github.stremioauto.ui.accentButtonBg
 import io.github.stremioauto.ui.dp
+import io.github.stremioauto.ui.roundedBg
+import io.github.stremioauto.ui.styleSeekBar
 
 /**
  * Phone remote control bar bound to the shared MediaSession (adapted from yt-auto, MIT).
@@ -35,28 +38,40 @@ class RemoteBar(
 
     private val art = ImageView(ctx).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
+        background = roundedBg(UiColors.PLACEHOLDER, 8, ctx)
+        clipToOutline = true
     }
     private val title = TextView(ctx).apply {
         tag = "remote:title"
         setTextColor(Color.WHITE)
-        textSize = 15f
+        textSize = 14.5f
         setTypeface(null, Typeface.BOLD)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
     private val subtitle = TextView(ctx).apply {
         tag = "remote:status"
-        setTextColor(UiColors.TEXT_SECONDARY)
-        textSize = 12.5f
+        setTextColor(UiColors.ACCENT_LIGHT)
+        textSize = 12f
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
 
-    private val playPause = button(R.drawable.ic_play_arrow, R.string.play, "remote:playpause") {
-        if (controller.playbackState?.state == PlaybackState.STATE_PLAYING) {
-            controller.transportControls.pause()
-        } else {
-            controller.transportControls.play()
+    private val playPause = ImageButton(ctx).apply {
+        tag = "remote:playpause"
+        setImageResource(R.drawable.ic_play_arrow)
+        contentDescription = ctx.getString(R.string.play)
+        background = accentButtonBg(ctx, 22)
+        imageTintList = ColorStateList.valueOf(Color.WHITE)
+        minimumWidth = ctx.dp(44)
+        minimumHeight = ctx.dp(44)
+        setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), ctx.dp(10))
+        setOnClickListener {
+            if (controller.playbackState?.state == PlaybackState.STATE_PLAYING) {
+                controller.transportControls.pause()
+            } else {
+                controller.transportControls.play()
+            }
         }
     }
     private val nextBtn = button(R.drawable.ic_skip_next, R.string.next, "remote:next") {
@@ -72,22 +87,24 @@ class RemoteBar(
     private val controlsRow = LinearLayout(ctx).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        addView(playPause)
+        addView(playPause, LayoutParams(ctx.dp(44), ctx.dp(44)))
         addView(nextBtn)
     }
 
     private val posTv = TextView(ctx).apply {
         setTextColor(Color.WHITE)
-        textSize = 12f
+        textSize = 11.5f
+        setTypeface(null, Typeface.BOLD)
         text = "0:00"
     }
     private val durTv = TextView(ctx).apply {
         setTextColor(UiColors.TEXT_SECONDARY)
-        textSize = 12f
+        textSize = 11.5f
         text = "0:00"
     }
     private val seek = SeekBar(ctx).apply {
         tag = "remote:seek"
+        styleSeekBar(this)
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(b: SeekBar, p: Int, fromUser: Boolean) {
                 if (fromUser) posTv.text = Gestures.clock(p.toLong())
@@ -126,23 +143,29 @@ class RemoteBar(
     init {
         tag = "phone:remote_bar"
         orientation = VERTICAL
-        setBackgroundColor(UiColors.SURFACE)
-        setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(8), ctx.dp(6))
+        setBackgroundColor(UiColors.SURFACE_ELEVATED)
 
-        val topRow = LinearLayout(ctx).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(art, LayoutParams(ctx.dp(44), ctx.dp(62)))
-            addView(LinearLayout(ctx).apply {
-                orientation = VERTICAL
-                setPadding(ctx.dp(10), 0, ctx.dp(6), 0)
-                addView(title)
-                addView(subtitle)
-            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(controlsRow)
+        addView(View(ctx).apply { setBackgroundColor(Color.parseColor("#352D5C")) }, LayoutParams(LayoutParams.MATCH_PARENT, ctx.dp(1)))
+
+        val body = LinearLayout(ctx).apply {
+            orientation = VERTICAL
+            setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(8), ctx.dp(4))
+            val topRow = LinearLayout(ctx).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(art, LayoutParams(ctx.dp(40), ctx.dp(56)))
+                addView(LinearLayout(ctx).apply {
+                    orientation = VERTICAL
+                    setPadding(ctx.dp(10), 0, ctx.dp(6), 0)
+                    addView(title)
+                    addView(subtitle)
+                }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(controlsRow)
+            }
+            addView(topRow)
+            addView(timeRow)
         }
-        addView(topRow)
-        addView(timeRow)
+        addView(body)
 
         controller.registerCallback(callback, handler)
         update()
@@ -163,8 +186,8 @@ class RemoteBar(
             contentDescription = context.getString(labelRes)
             setBackgroundColor(Color.TRANSPARENT)
             imageTintList = ColorStateList.valueOf(Color.WHITE)
-            minimumWidth = context.dp(48)
-            minimumHeight = context.dp(48)
+            minimumWidth = context.dp(44)
+            minimumHeight = context.dp(44)
             setOnClickListener { onClick() }
         }
 

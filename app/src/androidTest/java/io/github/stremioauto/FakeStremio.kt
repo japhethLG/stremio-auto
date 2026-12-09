@@ -147,6 +147,9 @@ class FakeStremio : Closeable {
             })
             "/api/addonCollectionGet" -> return handleAddonCollectionGet(bodyText)
             "/api/datastoreGet" -> return handleDatastoreGet()
+            "/api/datastorePut" -> return jsonResponse(200, buildJsonObject {
+                putJsonObject("result") { put("success", true) }
+            })
             "/a/manifest.json" -> return jsonResponse(200, manifestA())
             "/b/manifest.json" -> return jsonResponse(200, manifestB())
             "/c/manifest.json" -> return jsonResponse(200, manifestC())
@@ -309,6 +312,15 @@ class FakeStremio : Closeable {
                         put("name", "skip")
                         put("isRequired", false)
                     }
+                    addJsonObject {
+                        put("name", "genre")
+                        put("isRequired", false)
+                        putJsonArray("options") {
+                            add("Action")
+                            add("Sci-Fi")
+                            add("Drama")
+                        }
+                    }
                 }
             }
             addJsonObject {
@@ -395,6 +407,7 @@ class FakeStremio : Closeable {
             emptyMap()
         }
         val search = extras["search"]?.trim()?.takeIf { it.isNotEmpty() }
+        val genre = extras["genre"]?.trim()?.takeIf { it.isNotEmpty() }
         val skip = extras["skip"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
         val allItems: List<JsonObject> = when {
@@ -444,12 +457,26 @@ class FakeStremio : Closeable {
             else -> return MockResponse().setResponseCode(404).setBody("Unknown catalog: $addon/$type/$catalogId")
         }
 
-        val filtered = if (search != null) {
-            allItems.filter { item ->
-                item["name"]?.jsonPrimitive?.contentOrNull?.contains(search, ignoreCase = true) == true
+        val genreFiltered = if (genre != null && addon == "a" && type == "movie" && catalogId == "top") {
+            allItems.filterIndexed { index, _ ->
+                val num = index + 1
+                when (genre.lowercase()) {
+                    "action" -> num % 2 == 1
+                    "sci-fi" -> num % 2 == 0
+                    "drama" -> num <= 5
+                    else -> true
+                }
             }
         } else {
             allItems
+        }
+
+        val filtered = if (search != null) {
+            genreFiltered.filter { item ->
+                item["name"]?.jsonPrimitive?.contentOrNull?.contains(search, ignoreCase = true) == true
+            }
+        } else {
+            genreFiltered
         }
 
         val page = filtered.drop(skip).take(PAGE_SIZE)
@@ -500,6 +527,14 @@ class FakeStremio : Closeable {
                     putJsonArray("genres") {
                         add("Action")
                         add("Sci-Fi")
+                    }
+                    putJsonArray("director") {
+                        add("Alex Rivera")
+                    }
+                    putJsonArray("cast") {
+                        add("Morgan Vance")
+                        add("Elena Park")
+                        add("Samir Patel")
                     }
                 }
             })

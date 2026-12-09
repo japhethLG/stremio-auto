@@ -100,6 +100,9 @@ data class CatalogDescriptor(
 
     fun supportsSearch(): Boolean = "search" in supportedExtras()
 
+    fun genreOptions(): List<String> =
+        extra?.firstOrNull { it.name.equals("genre", ignoreCase = true) }?.options.orEmpty()
+
     fun displayTitle(): String {
         val base = name?.takeIf { it.isNotBlank() } ?: id
         val prettyType = type.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -155,6 +158,11 @@ data class MetaDetail(
     val runtime: String? = null,
     val genres: List<String> = emptyList(),
     val genre: List<String> = emptyList(),
+    val cast: List<String> = emptyList(),
+    val director: List<String> = emptyList(),
+    val writer: List<String> = emptyList(),
+    val country: String? = null,
+    val awards: String? = null,
     val videos: List<Video> = emptyList(),
 ) {
     val allGenres: List<String> get() = genres.ifEmpty { genre }
@@ -200,6 +208,9 @@ data class Video(
 
     val displayOverview: String?
         get() = overview?.takeIf { it.isNotBlank() } ?: description?.takeIf { it.isNotBlank() }
+
+    val displayAirDate: String?
+        get() = released?.take(10)?.takeIf { it.length == 10 }
 
     val episodeNumber: Int get() = episode ?: number ?: 0
 

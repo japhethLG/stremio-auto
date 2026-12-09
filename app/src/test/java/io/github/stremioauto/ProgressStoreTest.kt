@@ -6,6 +6,7 @@ import io.github.stremioauto.data.LibraryState
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.ProgressStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -89,5 +90,38 @@ class ProgressStoreTest {
         assertTrue(merged[0].fromAccount)
         assertEquals("tt1", merged[1].metaId)
         assertEquals("tt1:1:2", merged[1].videoId)
+    }
+
+    @Test
+    fun tracksWatchedStateDismissContinueWatchingAndLatestForMeta() {
+        var now = 1_000L
+        val store = ProgressStore(InMemoryProgressStorage(), clockMs = { now })
+
+        store.record(req("tt9:1:1", metaId = "tt9"), 10_000L, 100_000L)
+        now = 2_000L
+        store.record(req("tt9:1:2", metaId = "tt9"), 20_000L, 100_000L)
+        assertEquals("tt9:1:2", store.latestForMeta("tt9")?.videoId)
+
+        // Dismiss removes from continue watching WITHOUT marking watched
+        store.dismissContinueWatching("tt9:1:2")
+        assertNull(store.get("tt9:1:2"))
+        assertFalse(store.isVideoWatched("tt9:1:2"))
+        assertEquals("tt9:1:1", store.latestForMeta("tt9")?.videoId)
+
+        // Mark watched persists watched state and removes continue watching entry
+        store.markWatched("tt9:1:1")
+        assertTrue(store.isVideoWatched("tt9:1:1"))
+        assertNull(store.get("tt9:1:1"))
+        assertTrue("tt9:1:1" in store.watchedIds())
+
+        // Mark unwatched clears watched flag
+        store.markUnwatched("tt9:1:1")
+        assertFalse(store.isVideoWatched("tt9:1:1"))
+
+        // Recording >= 92% marks watched; rewatching clears watched
+        store.record(req("tt10"), 95_000L, 100_000L)
+        assertTrue(store.isVideoWatched("tt10"))
+        store.record(req("tt10"), 5_000L, 100_000L)
+        assertFalse(store.isVideoWatched("tt10"))
     }
 }

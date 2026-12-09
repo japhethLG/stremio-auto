@@ -3,17 +3,20 @@ package io.github.stremioauto.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.stremioauto.R
 import io.github.stremioauto.data.AddonClient
 import io.github.stremioauto.data.CatalogRef
 import io.github.stremioauto.data.ContinueWatchingEntry
@@ -28,11 +31,19 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+enum class BoardMode { HOME, DISCOVER, LIBRARY }
+
 sealed class BoardChip(val key: String, val label: String) {
     data object ContinueWatching : BoardChip("continue", "Continue watching")
     data object Library : BoardChip("library", "Library")
     data class Catalog(val ref: CatalogRef) : BoardChip(ref.key, ref.label)
 }
+
+private data class SubFilter(
+    val tag: String,
+    val value: String,
+    val label: String,
+)
 
 data class BoardCardItem(
     val id: String,
@@ -40,6 +51,8 @@ data class BoardCardItem(
     val name: String,
     val poster: String?,
     val subtitle: String? = null,
+    val releaseInfo: String? = null,
+    val imdbRating: String? = null,
     val progressFraction: Float = 0f,
     val continueEntry: ContinueWatchingEntry? = null,
 )
@@ -55,6 +68,7 @@ class PosterImageView(context: Context) : ImageView(context) {
 class BoardPage(
     private val ctx: Context,
     private val navigator: Navigator,
+    initialMode: BoardMode = BoardMode.HOME,
 ) : Page {
     override val pageId: String = "board"
 
@@ -63,8 +77,13 @@ class BoardPage(
     private val repo = navigator.app.repository
     private val imageLoader = navigator.app.imageLoader
 
+    var mode: BoardMode = initialMode
+        private set
+
     private var chips: List<BoardChip> = emptyList()
     private var selectedKey: String? = null
+    private var subFilters: List<SubFilter> = emptyList()
+    private var selectedSubFilter: String = "All"
     private var cards: MutableList<BoardCardItem> = mutableListOf()
     private var loadingPage = false
     private var hasMore = false
@@ -80,6 +99,23 @@ class BoardPage(
         setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
     }
 
+    private val subFiltersView = RecyclerView(ctx).apply {
+        tag = "board:subfilters"
+        contentDescription = "Genre and type filters"
+        layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
+        clipToPadding = false
+        setPadding(ctx.dp(12), ctx.dp(0), ctx.dp(12), ctx.dp(8))
+        visibility = View.GONE
+    }
+
+    private val headerContainer = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(UiColors.SURFACE)
+        addView(chipsView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(subFiltersView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(View(ctx).apply { setBackgroundColor(UiColors.BORDER) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(1)))
+    }
+
     private val gridManager = GridLayoutManager(ctx, 3)
 
     private val gridView = RecyclerView(ctx).apply {
@@ -87,7 +123,7 @@ class BoardPage(
         contentDescription = "Catalog posters"
         layoutManager = gridManager
         clipToPadding = false
-        setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(16))
+        setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(16))
         addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val wDp = (v.width / resources.displayMetrics.density).toInt()
             if (wDp > 0) {
@@ -110,8 +146,9 @@ class BoardPage(
     private val emptyText = TextView(ctx).apply {
         text = "Nothing here yet"
         setTextColor(UiColors.TEXT_SECONDARY)
-        textSize = 16f * config.textScale
+        textSize = 15f * config.textScale
         gravity = Gravity.CENTER
+        setPadding(ctx.dp(24), ctx.dp(24), ctx.dp(24), ctx.dp(24))
         visibility = View.GONE
     }
     private val errorHolder = FrameLayout(ctx).apply {
@@ -129,16 +166,28 @@ class BoardPage(
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(UiColors.BG)
         tag = "page:board"
-        addView(chipsView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(headerContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(contentFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     private val chipAdapter = ChipAdapter()
+    private val subFilterAdapter = SubFilterAdapter()
     private val cardAdapter = CardAdapter()
 
     init {
         chipsView.adapter = chipAdapter
+        subFiltersView.adapter = subFilterAdapter
         gridView.adapter = cardAdapter
+    }
+
+    fun setMode(newMode: BoardMode) {
+        if (mode == newMode && loadedOnce) {
+            refresh(preserveSelection = true, reloadCatalogIfSame = false)
+            return
+        }
+        mode = newMode
+        selectedSubFilter = "All"
+        refresh(preserveSelection = false, reloadCatalogIfSame = true)
     }
 
     override fun onShown() {
@@ -152,13 +201,18 @@ class BoardPage(
             try {
                 val addons = repo.addons()
                 val cw = repo.continueWatching()
-                val signedIn = navigator.app.account.isSignedIn
+                val hasLib = repo.hasLibraryItems()
 
-                val newChips = buildList {
-                    if (cw.isNotEmpty()) add(BoardChip.ContinueWatching)
-                    if (signedIn) add(BoardChip.Library)
-                    addAll(AddonClient.boardCatalogs(addons).map { BoardChip.Catalog(it) })
+                val newChips: List<BoardChip> = when (mode) {
+                    BoardMode.HOME -> buildList {
+                        if (cw.isNotEmpty()) add(BoardChip.ContinueWatching)
+                        if (hasLib) add(BoardChip.Library)
+                        addAll(AddonClient.boardCatalogs(addons).map { BoardChip.Catalog(it) })
+                    }
+                    BoardMode.DISCOVER -> AddonClient.boardCatalogs(addons).map { BoardChip.Catalog(it) }
+                    BoardMode.LIBRARY -> listOf(BoardChip.Library)
                 }
+
                 val prevKey = selectedKey
                 chips = newChips
                 loadedOnce = true
@@ -167,19 +221,24 @@ class BoardPage(
                     preserveSelection && prevKey != null && newChips.any { it.key == prevKey } -> prevKey
                     else -> newChips.firstOrNull()?.key
                 }
+                val switchedChip = targetKey != prevKey
+                if (switchedChip) selectedSubFilter = "All"
                 selectedKey = targetKey
                 chipAdapter.notifyDataSetChanged()
 
                 val active = newChips.firstOrNull { it.key == targetKey }
+                updateSubFiltersFor(active)
                 if (active != null) {
                     val isSameCatalog = active is BoardChip.Catalog && targetKey == prevKey && cards.isNotEmpty()
                     if (reloadCatalogIfSame || !isSameCatalog) {
                         loadChipContent(active)
+                    } else {
+                        cardAdapter.notifyDataSetChanged()
                     }
                 } else {
                     cards.clear()
                     cardAdapter.notifyDataSetChanged()
-                    showEmpty("No catalogs installed. Add addons in Settings.")
+                    showEmpty("No catalogs installed. Add addons in Addons or Settings.")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -192,9 +251,38 @@ class BoardPage(
     fun selectChipByKey(key: String) {
         val target = chips.firstOrNull { it.key == key } ?: return
         selectedKey = target.key
+        selectedSubFilter = "All"
         chipAdapter.notifyDataSetChanged()
+        updateSubFiltersFor(target)
         loadChipContent(target)
     }
+
+    private fun updateSubFiltersFor(chip: BoardChip?) {
+        val next = when (chip) {
+            is BoardChip.Catalog -> {
+                val genres = chip.ref.catalog.genreOptions()
+                if (genres.isEmpty()) emptyList()
+                else listOf(SubFilter("genre:All", "All", "All")) + genres.map { g ->
+                    SubFilter("genre:$g", g, g)
+                }
+            }
+            BoardChip.Library -> listOf(
+                SubFilter("libfilter:all", "All", "All"),
+                SubFilter("libfilter:movie", "movie", "Movies"),
+                SubFilter("libfilter:series", "series", "Series"),
+            )
+            else -> emptyList()
+        }
+        subFilters = next
+        if (next.none { it.value == selectedSubFilter }) {
+            selectedSubFilter = next.firstOrNull()?.value ?: "All"
+        }
+        subFilterAdapter.notifyDataSetChanged()
+        subFiltersView.visibility = if (next.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun activeGenreOrNull(): String? =
+        selectedSubFilter.takeIf { !it.equals("All", ignoreCase = true) }
 
     private fun loadChipContent(chip: BoardChip) {
         pageJob?.cancel()
@@ -206,26 +294,42 @@ class BoardPage(
                 val items: List<BoardCardItem> = when (chip) {
                     BoardChip.ContinueWatching -> repo.continueWatching().map { cw ->
                         val frac = if (cw.durationMs > 0) (cw.positionMs.toFloat() / cw.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                        val remMin = if (cw.durationMs > cw.positionMs) {
+                            ((cw.durationMs - cw.positionMs) / 60_000L).coerceAtLeast(1L)
+                        } else {
+                            0L
+                        }
+                        val sub = listOfNotNull(
+                            cw.episodeLabel,
+                            if (remMin > 0L) "${remMin}m left" else null,
+                        ).joinToString(" · ").ifBlank { null }
                         BoardCardItem(
                             id = cw.metaId,
                             type = cw.type,
                             name = cw.name,
                             poster = cw.poster,
-                            subtitle = cw.episodeLabel,
+                            subtitle = sub,
                             progressFraction = frac,
                             continueEntry = cw,
                         )
                     }
-                    BoardChip.Library -> repo.library().map { lib ->
-                        BoardCardItem(
-                            id = lib.id,
-                            type = lib.type,
-                            name = lib.name.ifBlank { lib.id },
-                            poster = lib.poster,
-                        )
+                    BoardChip.Library -> {
+                        val libTypeFilter = activeGenreOrNull()
+                        repo.library()
+                            .filter { libTypeFilter == null || it.type.equals(libTypeFilter, ignoreCase = true) }
+                            .map { lib ->
+                                BoardCardItem(
+                                    id = lib.id,
+                                    type = lib.type,
+                                    name = lib.name.ifBlank { lib.id },
+                                    poster = lib.poster,
+                                    subtitle = lib.type.replaceFirstChar { it.uppercase() },
+                                )
+                            }
                     }
                     is BoardChip.Catalog -> {
-                        val page = repo.catalogPage(chip.ref, skip = 0)
+                        val genre = activeGenreOrNull()
+                        val page = repo.catalogPage(chip.ref, skip = 0, genre = genre)
                         hasMore = page.isNotEmpty()
                         page.map { it.toCard() }
                     }
@@ -235,7 +339,16 @@ class BoardPage(
                 cardAdapter.notifyDataSetChanged()
                 gridView.scrollToPosition(0)
                 loadingPage = false
-                if (items.isEmpty()) showEmpty("No items in ${chip.label}") else showGrid()
+                if (items.isEmpty()) {
+                    val emptyMsg = if (chip is BoardChip.Library) {
+                        "Your library is empty.\nTap \"+ Library\" on any movie or series to save it here."
+                    } else {
+                        "No items in ${chip.label}"
+                    }
+                    showEmpty(emptyMsg)
+                } else {
+                    showGrid()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -253,9 +366,10 @@ class BoardPage(
 
         loadingPage = true
         val skip = cards.size
+        val genre = activeGenreOrNull()
         pageJob = scope.launch {
             try {
-                val more = repo.catalogPage(active.ref, skip = skip)
+                val more = repo.catalogPage(active.ref, skip = skip, genre = genre)
                 val existingIds = cards.map { it.id }.toSet()
                 val unique = more.filterNot { it.id in existingIds }.map { it.toCard() }
                 if (unique.isEmpty()) {
@@ -280,6 +394,8 @@ class BoardPage(
         type = type,
         name = name.ifBlank { id },
         poster = poster,
+        releaseInfo = releaseInfo?.takeIf { it.isNotBlank() },
+        imdbRating = imdbRating?.takeIf { it.isNotBlank() },
     )
 
     private fun onCardClicked(item: BoardCardItem) {
@@ -353,12 +469,13 @@ class BoardPage(
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChipVH {
             val tv = TextView(ctx).apply {
-                textSize = 13f * config.textScale
+                textSize = 12.5f * config.textScale
+                typeface = Typeface.DEFAULT_BOLD
+                includeFontPadding = false
                 setSingleLine(true)
-                ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
-                minHeight = ctx.dp(if (config.isCar) 44 else 38)
-                setPadding(ctx.dp(18), ctx.dp(8), ctx.dp(18), ctx.dp(8))
+                minHeight = ctx.dp(if (config.isCar) 40 else 36)
+                setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(8))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
@@ -376,18 +493,64 @@ class BoardPage(
             holder.tv.tag = "chip:${chip.key}"
             holder.tv.contentDescription = chip.label
             holder.tv.setTextColor(if (selected) Color.WHITE else UiColors.TEXT_SECONDARY)
-            holder.tv.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            holder.tv.requestLayout()
-            holder.tv.background = roundedBg(
-                fillColor = if (selected) UiColors.SURFACE_SELECTED else UiColors.SURFACE_ALT,
-                radiusDp = 20,
-                context = ctx,
-            )
+            holder.tv.background = if (selected) {
+                accentButtonBg(ctx, 20)
+            } else {
+                roundedBg(UiColors.SURFACE_ELEVATED, 20, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
+            }
             holder.tv.setOnClickListener { selectChipByKey(chip.key) }
         }
     }
 
     private class ChipVH(val tv: TextView) : RecyclerView.ViewHolder(tv)
+
+    private inner class SubFilterAdapter : RecyclerView.Adapter<SubFilterVH>() {
+        override fun getItemCount(): Int = subFilters.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SubFilterVH {
+            val tv = TextView(ctx).apply {
+                textSize = 11.5f * config.textScale
+                typeface = Typeface.DEFAULT_BOLD
+                includeFontPadding = false
+                setSingleLine(true)
+                gravity = Gravity.CENTER
+                minHeight = ctx.dp(if (config.isCar) 32 else 30)
+                setPadding(ctx.dp(12), ctx.dp(5), ctx.dp(12), ctx.dp(5))
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.WRAP_CONTENT,
+                    RecyclerView.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginEnd = ctx.dp(6)
+                }
+            }
+            return SubFilterVH(tv)
+        }
+
+        override fun onBindViewHolder(holder: SubFilterVH, position: Int) {
+            val f = subFilters[position]
+            val selected = f.value == selectedSubFilter
+            holder.tv.text = f.label
+            holder.tv.tag = f.tag
+            holder.tv.contentDescription = f.label
+            holder.tv.setTextColor(if (selected) UiColors.ACCENT_LIGHT else UiColors.TEXT_MUTED)
+            holder.tv.background = roundedBg(
+                fillColor = if (selected) UiColors.BADGE_VIOLET_BG else UiColors.BG,
+                radiusDp = 14,
+                context = ctx,
+                strokeColor = if (selected) UiColors.ACCENT else UiColors.BORDER,
+                strokeDp = 1,
+            )
+            holder.tv.setOnClickListener {
+                if (selectedSubFilter == f.value) return@setOnClickListener
+                selectedSubFilter = f.value
+                notifyDataSetChanged()
+                val active = chips.firstOrNull { it.key == selectedKey } ?: return@setOnClickListener
+                loadChipContent(active)
+            }
+        }
+    }
+
+    private class SubFilterVH(val tv: TextView) : RecyclerView.ViewHolder(tv)
 
     private inner class CardAdapter : RecyclerView.Adapter<CardVH>() {
         override fun getItemCount(): Int = cards.size
@@ -395,40 +558,106 @@ class BoardPage(
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CardVH {
             val root = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(8))
+                setPadding(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(8))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.MATCH_PARENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                 )
             }
             val posterFrame = FrameLayout(ctx).apply {
-                background = roundedBg(UiColors.PLACEHOLDER, 8, ctx)
+                background = roundedBg(UiColors.PLACEHOLDER, 10, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
                 clipToOutline = true
             }
             val img = PosterImageView(ctx).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
+            val bottomScrim = View(ctx).apply {
+                background = gradientBg(
+                    colors = intArrayOf(0x000B0A12, 0xCC0B0A12.toInt()),
+                    orientation = GradientDrawable.Orientation.TOP_BOTTOM,
+                )
+            }
+            val ratingBadge = TextView(ctx).apply {
+                setTextColor(UiColors.BADGE_GOLD_TEXT)
+                textSize = 10f * config.textScale
+                typeface = Typeface.DEFAULT_BOLD
+                includeFontPadding = false
+                background = roundedBg(0xD9151324.toInt(), 8, ctx, strokeColor = UiColors.BADGE_GOLD_BG, strokeDp = 1)
+                setPadding(ctx.dp(6), ctx.dp(2), ctx.dp(6), ctx.dp(2))
+                visibility = View.GONE
+            }
+            val watchedBadge = ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_check_circle)
+                setColorFilter(UiColors.BADGE_GREEN_TEXT)
+                background = roundedBg(0xD90B0A12.toInt(), 12, ctx)
+                setPadding(ctx.dp(2), ctx.dp(2), ctx.dp(2), ctx.dp(2))
+                visibility = View.GONE
+            }
+            val dismissBtn = ImageButton(ctx).apply {
+                setImageResource(R.drawable.ic_close)
+                setColorFilter(Color.WHITE)
+                contentDescription = "Dismiss from Continue Watching"
+                background = roundedBg(0xCC151324.toInt(), 14, ctx)
+                setPadding(ctx.dp(4), ctx.dp(4), ctx.dp(4), ctx.dp(4))
+                visibility = View.GONE
+            }
+            val yearBadge = TextView(ctx).apply {
+                setTextColor(Color.WHITE)
+                textSize = 9.5f * config.textScale
+                typeface = Typeface.DEFAULT_BOLD
+                includeFontPadding = false
+                background = roundedBg(0xB30B0A12.toInt(), 6, ctx)
+                setPadding(ctx.dp(5), ctx.dp(2), ctx.dp(5), ctx.dp(2))
+                visibility = View.GONE
+            }
             val barTrack = FrameLayout(ctx).apply {
-                setBackgroundColor(0x88000000.toInt())
+                setBackgroundColor(0x99000000.toInt())
                 visibility = View.GONE
             }
             val barFill = View(ctx).apply {
                 setBackgroundColor(UiColors.ACCENT)
             }
             barTrack.addView(barFill, FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT))
+
             posterFrame.addView(img, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+            posterFrame.addView(bottomScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.dp(48), Gravity.BOTTOM))
+            posterFrame.addView(
+                ratingBadge,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                    setMargins(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
+                },
+            )
+            posterFrame.addView(
+                watchedBadge,
+                FrameLayout.LayoutParams(ctx.dp(22), ctx.dp(22), Gravity.TOP or Gravity.START).apply {
+                    setMargins(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
+                },
+            )
+            posterFrame.addView(
+                dismissBtn,
+                FrameLayout.LayoutParams(ctx.dp(26), ctx.dp(26), Gravity.TOP or Gravity.END).apply {
+                    setMargins(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(5))
+                },
+            )
+            posterFrame.addView(
+                yearBadge,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+                    setMargins(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(8))
+                },
+            )
             posterFrame.addView(barTrack, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.dp(4), Gravity.BOTTOM))
 
             val title = TextView(ctx).apply {
                 setTextColor(UiColors.TEXT_PRIMARY)
                 textSize = 12.5f * config.textScale
+                setTypeface(null, Typeface.BOLD)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(ctx.dp(2), ctx.dp(6), ctx.dp(2), 0)
             }
             val sub = TextView(ctx).apply {
                 setTextColor(UiColors.ACCENT_LIGHT)
-                textSize = 11f * config.textScale
+                textSize = 10.5f * config.textScale
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(ctx.dp(2), ctx.dp(2), ctx.dp(2), 0)
@@ -437,7 +666,7 @@ class BoardPage(
             root.addView(posterFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             root.addView(title)
             root.addView(sub)
-            return CardVH(root, img, title, sub, barTrack, barFill)
+            return CardVH(root, img, title, sub, ratingBadge, watchedBadge, dismissBtn, yearBadge, barTrack, barFill)
         }
 
         override fun onBindViewHolder(holder: CardVH, position: Int) {
@@ -445,12 +674,43 @@ class BoardPage(
             holder.root.tag = "poster:${item.id}"
             holder.root.contentDescription = "poster:${item.id} ${item.name}"
             holder.title.text = item.name
+
+            val cw = item.continueEntry
+            if (cw != null) {
+                holder.dismissBtn.visibility = View.VISIBLE
+                holder.dismissBtn.tag = "cw_dismiss:${cw.videoId}"
+                holder.dismissBtn.setOnClickListener {
+                    repo.progress.dismissContinueWatching(cw.videoId)
+                    refresh(preserveSelection = true, reloadCatalogIfSame = true)
+                }
+                holder.ratingBadge.visibility = View.GONE
+                holder.yearBadge.visibility = View.GONE
+            } else {
+                holder.dismissBtn.visibility = View.GONE
+                if (!item.imdbRating.isNullOrBlank()) {
+                    holder.ratingBadge.text = "★ ${item.imdbRating}"
+                    holder.ratingBadge.visibility = View.VISIBLE
+                } else {
+                    holder.ratingBadge.visibility = View.GONE
+                }
+                val yr = item.releaseInfo?.take(4)?.takeIf { it.isNotBlank() }
+                if (yr != null) {
+                    holder.yearBadge.text = yr
+                    holder.yearBadge.visibility = View.VISIBLE
+                } else {
+                    holder.yearBadge.visibility = View.GONE
+                }
+            }
+
+            holder.watchedBadge.visibility = if (repo.progress.isVideoWatched(item.id)) View.VISIBLE else View.GONE
+
             if (!item.subtitle.isNullOrBlank()) {
                 holder.sub.text = item.subtitle
                 holder.sub.visibility = View.VISIBLE
             } else {
                 holder.sub.visibility = View.GONE
             }
+
             if (item.progressFraction > 0.01f) {
                 holder.barTrack.visibility = View.VISIBLE
                 holder.barTrack.post {
@@ -470,6 +730,10 @@ class BoardPage(
         val img: ImageView,
         val title: TextView,
         val sub: TextView,
+        val ratingBadge: TextView,
+        val watchedBadge: ImageView,
+        val dismissBtn: ImageButton,
+        val yearBadge: TextView,
         val barTrack: FrameLayout,
         val barFill: View,
     ) : RecyclerView.ViewHolder(root)

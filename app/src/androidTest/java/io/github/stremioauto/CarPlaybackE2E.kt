@@ -1,11 +1,13 @@
 package io.github.stremioauto
 
+import android.graphics.Rect
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.PlaybackState
 import android.view.View
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.stremioauto.data.VideoAspect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,12 +68,66 @@ class CarPlaybackE2E {
                 h.host.player?.hasAudioFocus == true
         }
 
-        // Verify tap at center shows player:overlay (review fix 1) and frame is non-blank
+        // Verify tap at center shows player:overlay and frame is non-blank
         E2E.runOnMain { h.host.click(400f, 240f) }
         E2E.waitUntil(desc = "player overlay visible after center tap") {
             h.host.playerPage?.overlay?.visibility == View.VISIBLE
         }
         h.shot("car-player-overlay-800x480")
+
+        // Tap empty overlay area -> hides overlay; then test split-screen corner tap & jitter-scroll tap
+        E2E.runOnMain { h.host.click(120f, 240f) }
+        E2E.waitUntil(desc = "player overlay hidden after blank-area tap") {
+            h.host.playerPage?.overlay?.visibility == View.GONE
+        }
+
+        // Apply non-zero visibleArea inset and tap top-left margin -> deterministic reveal still shows overlay!
+        E2E.runOnMain {
+            h.host.setVisibleArea(Rect(40, 20, 760, 460))
+            h.host.click(12f, 10f)
+        }
+        E2E.waitUntil(desc = "player overlay revealed on inset margin tap") {
+            h.host.playerPage?.overlay?.visibility == View.VISIBLE
+        }
+        // Reset visible area and hide overlay to verify capacitive jitter-scroll tap
+        E2E.runOnMain {
+            h.host.setVisibleArea(Rect(0, 0, 800, 480))
+            h.host.playerPage?.toggleOverlay()
+        }
+        E2E.waitUntil(desc = "overlay hidden before jitter test") {
+            h.host.playerPage?.overlay?.visibility == View.GONE
+        }
+        E2E.runOnMain { h.host.scroll(3f, 2f) }
+        E2E.waitUntil(desc = "player overlay revealed after tiny capacitive jitter scroll") {
+            h.host.playerPage?.overlay?.visibility == View.VISIBLE
+        }
+
+        // Verify speed cycle button (1.0x -> 1.25x)
+        h.clickTag("player:speed_btn")
+        E2E.waitUntil(desc = "playback speed updated to 1.25x") {
+            val spd = h.host.player?.exoPlayer?.playbackParameters?.speed ?: 1f
+            kotlin.math.abs(spd - 1.25f) < 0.05f
+        }
+        // Reset speed back to 1.0x via player
+        E2E.runOnMain { h.host.player?.setPlaybackSpeed(1.0f) }
+
+        // Verify aspect cycle button (FIT -> ZOOM)
+        h.clickTag("player:aspect_btn")
+        E2E.waitUntil(desc = "aspect cycled to Fill (Crop)") {
+            AppGraph.get(E2E.targetCtx).settings.aspect == VideoAspect.ZOOM
+        }
+        E2E.runOnMain { AppGraph.get(E2E.targetCtx).settings.aspect = VideoAspect.FIT }
+
+        // Verify in-overlay Audio & Subtitles track picker opens and closes cleanly
+        h.clickTag("player:tracks_btn")
+        E2E.waitUntil(desc = "in-overlay track picker visible") {
+            h.host.playerPage?.isTrackPickerVisible == true
+        }
+        h.shot("car-player-tracks-800x480")
+        h.clickTag("player:tracks_close")
+        E2E.waitUntil(desc = "in-overlay track picker closed") {
+            h.host.playerPage?.isTrackPickerVisible == false
+        }
 
         // Double-tap right half -> +10s seek
         val posBefore = E2E.callOnMain { h.host.player!!.positionMs }

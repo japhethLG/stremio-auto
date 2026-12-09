@@ -100,10 +100,14 @@ class Repository(
         invalidateAddons()
     }
 
-    suspend fun catalogPage(catalog: CatalogRef, skip: Int = 0): List<MetaPreview> {
-        val cacheKey = "${catalog.key}:$skip"
+    suspend fun catalogPage(catalog: CatalogRef, skip: Int = 0, genre: String? = null): List<MetaPreview> {
+        val cleanGenre = genre?.trim()?.takeIf { it.isNotEmpty() && !it.equals("All", ignoreCase = true) }
+        val cacheKey = "${catalog.key}:${cleanGenre.orEmpty()}:$skip"
         catalogCache[cacheKey]?.let { return it }
-        val extras = if (skip > 0) listOf("skip" to skip.toString()) else emptyList()
+        val extras = buildList {
+            if (cleanGenre != null) add("genre" to cleanGenre)
+            if (skip > 0) add("skip" to skip.toString())
+        }
         val url = AddonClient.catalogUrl(catalog.addon, catalog.catalog.type, catalog.catalog.id, extras)
         val body = getText(http, url)
         val metas = stremioJson.decodeFromString<CatalogResponse>(body).parsedMetas()
@@ -179,12 +183,56 @@ class Repository(
     }
 
     suspend fun library(forceRefresh: Boolean = false): List<LibraryItem> {
-        val key = account.authKey ?: return emptyList()
-        if (!forceRefresh && cachedLibrary != null) return cachedLibrary!!
-        val items = runCatching { api.datastoreGetLibrary(key) }.getOrDefault(emptyList())
-            .filter { !it.removed }
-        cachedLibrary = items
-        return items
+        val key = account.authKey
+        val remote = if (key != null) {
+            if (!forceRefresh && cachedLibrary != null) {
+                cachedLibrary!!
+            } else {
+                val items = runCatching { api.datastoreGetLibrary(key) }.getOrDefault(emptyList())
+                    .filter { !it.removed }
+                cachedLibrary = items
+                items
+            }
+        } else {
+            emptyList()
+        }
+        val removed = settings.removedLibraryIds()
+        val local = settings.localLibrary().filterNot { it.removed || it.id in removed }
+        val localIds = local.map { it.id }.toSet()
+        val mergedRemote = remote.filterNot { it.id in removed || it.id in localIds }
+        return local + mergedRemote
+    }
+
+    fun hasLibraryItems(): Boolean = account.isSignedIn || settings.localLibrary().isNotEmpty()
+
+    fun isInLibrary(metaId: String): Boolean {
+        if (metaId in settings.removedLibraryIds()) return false
+        if (settings.localLibrary().any { it.id == metaId && !it.removed }) return true
+        return cachedLibrary?.any { it.id == metaId && !it.removed } == true
+    }
+
+    suspend fun toggleLibrary(meta: MetaDetail): Boolean {
+        val currentlyIn = isInLibrary(meta.id)
+        val nowIso = java.time.Instant.now().toString()
+        val item = LibraryItem(
+            id = meta.id,
+            name = meta.name.ifBlank { meta.id },
+            type = meta.type,
+            poster = meta.poster,
+            removed = currentlyIn,
+            temp = false,
+            mtime = nowIso,
+        )
+        if (currentlyIn) {
+            settings.removeLocalLibraryItem(meta.id)
+        } else {
+            settings.addLocalLibraryItem(item)
+        }
+        cachedLibrary = null
+        account.authKey?.let { key ->
+            runCatching { api.datastorePutLibraryItem(key, item) }
+        }
+        return !currentlyIn
     }
 
     suspend fun continueWatching(): List<ContinueWatchingEntry> {

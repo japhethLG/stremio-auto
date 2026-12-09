@@ -10,6 +10,11 @@ interface ProgressStorage {
     fun write(json: String)
 }
 
+interface WatchedStorage {
+    fun readIds(): Set<String>
+    fun writeIds(ids: Set<String>)
+}
+
 class PrefsProgressStorage(private val prefs: SharedPreferences) : ProgressStorage {
     constructor(context: Context) : this(context.applicationContext.getSharedPreferences(Settings.PREFS_NAME, Context.MODE_PRIVATE))
 
@@ -23,18 +28,42 @@ class PrefsProgressStorage(private val prefs: SharedPreferences) : ProgressStora
     }
 }
 
+class PrefsWatchedStorage(private val prefs: SharedPreferences) : WatchedStorage {
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(Settings.PREFS_NAME, Context.MODE_PRIVATE))
+
+    override fun readIds(): Set<String> = prefs.getStringSet(KEY_WATCHED_IDS, emptySet()).orEmpty().toSet()
+
+    override fun writeIds(ids: Set<String>) {
+        prefs.edit().putStringSet(KEY_WATCHED_IDS, ids.toSet()).apply()
+    }
+
+    companion object {
+        private const val KEY_WATCHED_IDS = "watched_video_ids"
+    }
+}
+
 class InMemoryProgressStorage : ProgressStorage {
     private var data: String? = null
     override fun read(): String? = data
     override fun write(json: String) { data = json }
 }
 
+class InMemoryWatchedStorage : WatchedStorage {
+    private var ids: Set<String> = emptySet()
+    override fun readIds(): Set<String> = ids
+    override fun writeIds(ids: Set<String>) { this.ids = ids.toSet() }
+}
+
 class ProgressStore(
     private val storage: ProgressStorage,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val resumeMinMs: Long = DEFAULT_RESUME_MIN_MS,
+    private val watchedStorage: WatchedStorage = InMemoryWatchedStorage(),
 ) {
-    constructor(context: Context) : this(PrefsProgressStorage(context))
+    constructor(context: Context) : this(
+        storage = PrefsProgressStorage(context),
+        watchedStorage = PrefsWatchedStorage(context),
+    )
 
     @Synchronized
     private fun loadMap(): MutableMap<String, ContinueWatchingEntry> {
@@ -60,7 +89,13 @@ class ProgressStore(
         if (isWatched(safePos, durationMs)) {
             map.remove(request.videoId)
             saveMap(map)
+            val watched = watchedStorage.readIds().toMutableSet()
+            if (watched.add(request.videoId)) watchedStorage.writeIds(watched)
             return
+        }
+        if (safePos > 0L) {
+            val watched = watchedStorage.readIds().toMutableSet()
+            if (watched.remove(request.videoId)) watchedStorage.writeIds(watched)
         }
         map[request.videoId] = ContinueWatchingEntry(
             videoId = request.videoId,
@@ -83,10 +118,34 @@ class ProgressStore(
     fun markWatched(videoId: String) {
         val map = loadMap()
         if (map.remove(videoId) != null) saveMap(map)
+        val watched = watchedStorage.readIds().toMutableSet()
+        if (watched.add(videoId)) watchedStorage.writeIds(watched)
+    }
+
+    @Synchronized
+    fun markUnwatched(videoId: String) {
+        val watched = watchedStorage.readIds().toMutableSet()
+        if (watched.remove(videoId)) watchedStorage.writeIds(watched)
+    }
+
+    @Synchronized
+    fun isVideoWatched(videoId: String): Boolean = videoId in watchedStorage.readIds()
+
+    @Synchronized
+    fun watchedIds(): Set<String> = watchedStorage.readIds()
+
+    @Synchronized
+    fun dismissContinueWatching(videoId: String) {
+        val map = loadMap()
+        if (map.remove(videoId) != null) saveMap(map)
     }
 
     @Synchronized
     fun get(videoId: String): ContinueWatchingEntry? = loadMap()[videoId]
+
+    @Synchronized
+    fun latestForMeta(metaId: String): ContinueWatchingEntry? =
+        localEntries().firstOrNull { it.metaId == metaId }
 
     @Synchronized
     fun localEntries(): List<ContinueWatchingEntry> =

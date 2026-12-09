@@ -125,6 +125,31 @@ class Settings(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    fun localLibrary(): List<LibraryItem> {
+        val raw = prefs.getString(KEY_LOCAL_LIBRARY, null) ?: return emptyList()
+        return runCatching { stremioJson.decodeFromString<List<LibraryItem>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun addLocalLibraryItem(item: LibraryItem) {
+        val updated = listOf(item) + localLibrary().filterNot { it.id == item.id }
+        val removed = removedLibraryIds().toMutableSet().apply { remove(item.id) }
+        prefs.edit()
+            .putString(KEY_LOCAL_LIBRARY, stremioJson.encodeToString(updated))
+            .putStringSet(KEY_REMOVED_LIBRARY, removed)
+            .apply()
+    }
+
+    fun removeLocalLibraryItem(id: String) {
+        val updated = localLibrary().filterNot { it.id == id }
+        val removed = removedLibraryIds().toMutableSet().apply { add(id) }
+        prefs.edit()
+            .putString(KEY_LOCAL_LIBRARY, stremioJson.encodeToString(updated))
+            .putStringSet(KEY_REMOVED_LIBRARY, removed)
+            .apply()
+    }
+
+    fun removedLibraryIds(): Set<String> = prefs.getStringSet(KEY_REMOVED_LIBRARY, emptySet()).orEmpty()
+
     var lastPlayRequestJson: String?
         get() = prefs.getString(KEY_LAST_PLAY_REQUEST, null)
         set(value) {
@@ -159,6 +184,8 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_TORRENT_WARNED = "torrent_server_warned"
         const val KEY_CUSTOM_ADDONS = "custom_addons"
         const val KEY_REMOVED_ADDONS = "removed_addons"
+        const val KEY_LOCAL_LIBRARY = "local_library_json"
+        const val KEY_REMOVED_LIBRARY = "removed_library_ids"
         const val KEY_LAST_PLAY_REQUEST = "last_play_request"
     }
 }

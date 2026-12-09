@@ -9,6 +9,7 @@ import android.hardware.display.VirtualDisplay
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
@@ -24,6 +25,7 @@ import io.github.stremioauto.player.SessionBridge
 import io.github.stremioauto.ui.Navigator
 import io.github.stremioauto.ui.UiConfig
 import io.github.stremioauto.ui.UiModeKind
+import kotlin.math.hypot
 
 /**
  * Owns the Android Auto VirtualDisplay + Presentation + View hierarchy + CarPlayer.
@@ -67,6 +69,29 @@ class CarSurfaceHost(
             dragSeeking = false
             player?.seekTo(dragTargetMs)
             playerPage?.hideDragPreview()
+        }
+    }
+
+    // Capacitive touchscreen jitter-tap detector: tiny scroll bursts (< 28px) that don't
+    // trigger drag-seek are treated as a tap so the player overlay reliably appears.
+    private var scrollAccumX = 0f
+    private var scrollAccumY = 0f
+    private var scrollGestureActive = false
+    private val endScrollGesture = Runnable {
+        val wasActive = scrollGestureActive
+        val totalDist = hypot(scrollAccumX.toDouble(), scrollAccumY.toDouble())
+        scrollGestureActive = false
+        scrollAccumX = 0f
+        scrollAccumY = 0f
+        if (wasActive && inPlayer && !dragSeeking && totalDist < JITTER_TAP_MAX_PX) {
+            val pp = playerPage ?: return@Runnable
+            if (pp.errorPanel.visibility != View.VISIBLE && !pp.isCountdownVisible && !pp.isTrackPickerVisible) {
+                if (pp.overlay.visibility != View.VISIBLE) {
+                    pp.showOverlayTemporarily()
+                } else {
+                    pp.toggleOverlay()
+                }
+            }
         }
     }
 
@@ -261,7 +286,15 @@ class CarSurfaceHost(
         }
     }
 
+    private fun resetScrollJitter() {
+        ui.removeCallbacks(endScrollGesture)
+        scrollGestureActive = false
+        scrollAccumX = 0f
+        scrollAccumY = 0f
+    }
+
     fun click(x: Float, y: Float) {
+        resetScrollJitter()
         val root = rootView ?: return
         if (inPlayer) {
             val pp = playerPage ?: return
@@ -269,8 +302,14 @@ class CarSurfaceHost(
                 pp.playPendingNextNow()
                 return
             }
-            if (pp.errorPanel.visibility != View.VISIBLE) {
-                val barRect = pp.seekBarBoundsInRoot()
+            if (pp.errorPanel.visibility != View.VISIBLE && !pp.isTrackPickerVisible) {
+                // Deterministic reveal: whenever the overlay is hidden, ANY tap on the player
+                // screen immediately reveals it without relying on synthetic view hit-testing.
+                if (pp.overlay.visibility != View.VISIBLE) {
+                    pp.showOverlayTemporarily()
+                    return
+                }
+                val barRect = pp.seekBarBoundsInRoot(root)
                 val seekMs = Gestures.barTapMs(x, y, barRect, player?.durationMs ?: 0L)
                 if (seekMs != null) {
                     player?.seekTo(seekMs)
@@ -280,23 +319,46 @@ class CarSurfaceHost(
             }
         }
         val now = SystemClock.uptimeMillis()
-        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val ev = MotionEvent.obtain(now, now, action, x, y, 0)
-            root.dispatchTouchEvent(ev)
-            ev.recycle()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
         }
+        val up = MotionEvent.obtain(now, now + 15L, MotionEvent.ACTION_UP, x, y, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        root.dispatchTouchEvent(down)
+        root.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
     }
 
     fun scroll(distanceX: Float, distanceY: Float) {
         if (inPlayer) {
             val p = player ?: return
             val pp = playerPage ?: return
-            if (pp.errorPanel.visibility == View.VISIBLE) return
+            if (pp.errorPanel.visibility == View.VISIBLE || pp.isCountdownVisible) return
+            if (pp.isTrackPickerVisible) {
+                resetScrollJitter()
+                pp.scrollTrackPicker(distanceY.toInt())
+                return
+            }
             ui.removeCallbacks(endDrag)
-            if (!dragSeeking && Gestures.dragSeeks(true, p.durationMs, -distanceX, distanceY)) {
-                dragSeeking = true
-                dragStartMs = p.positionMs
-                dragFingerX = 0f
+            if (!dragSeeking) {
+                scrollAccumX += distanceX
+                scrollAccumY += distanceY
+                scrollGestureActive = true
+                if (kotlin.math.abs(scrollAccumX) >= DRAG_SEEK_START_PX &&
+                    Gestures.dragSeeks(true, p.durationMs, -scrollAccumX, scrollAccumY)
+                ) {
+                    val initialDx = -scrollAccumX
+                    resetScrollJitter()
+                    dragSeeking = true
+                    dragStartMs = p.positionMs
+                    dragFingerX = initialDx + distanceX
+                } else {
+                    ui.removeCallbacks(endScrollGesture)
+                    ui.postDelayed(endScrollGesture, JITTER_TAP_SETTLE_MS)
+                    return
+                }
             }
             if (dragSeeking) {
                 val size = displaySize ?: return
@@ -313,6 +375,7 @@ class CarSurfaceHost(
     }
 
     fun scale(focusX: Float, focusY: Float, scaleFactor: Float) {
+        resetScrollJitter()
         if (!inPlayer) return
         val size = displaySize ?: return
         val (l, t, r, b) = SurfaceRules.contentBounds(size[0], size[1], visibleArea)
@@ -325,6 +388,7 @@ class CarSurfaceHost(
 
     private fun teardownPresentationOnly() {
         ui.removeCallbacks(endDrag)
+        resetScrollJitter()
         dragSeeking = false
         playerPage?.release()
         playerPage = null
@@ -357,5 +421,11 @@ class CarSurfaceHost(
                 CarLink.sharedSession?.setPlaybackState(CarLink.buildPlaybackState(false, savedPos))
             }
         }
+    }
+
+    companion object {
+        private const val DRAG_SEEK_START_PX = 24f
+        private const val JITTER_TAP_MAX_PX = 28.0
+        private const val JITTER_TAP_SETTLE_MS = 160L
     }
 }

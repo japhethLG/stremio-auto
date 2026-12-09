@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -116,6 +117,15 @@ class StremioApi(
         return arr.mapNotNull { el ->
             runCatching { stremioJson.decodeFromJsonElement<LibraryItem>(el) }.getOrNull()
         }
+    }
+
+    suspend fun datastorePutLibraryItem(authKey: String, item: LibraryItem) {
+        val body = buildJsonObject {
+            put("authKey", authKey)
+            put("collection", "libraryItem")
+            put("changes", JsonArray(listOf(stremioJson.encodeToJsonElement(item))))
+        }
+        postApi("datastorePut", body)
     }
 
     suspend fun fetchManifest(manifestUrl: String): AddonDescriptor = withContext(Dispatchers.IO) {

@@ -2,8 +2,10 @@ package io.github.stremioauto
 
 import android.content.SharedPreferences
 import io.github.stremioauto.data.Account
+import io.github.stremioauto.data.AddonClient
 import io.github.stremioauto.data.ApiException
 import io.github.stremioauto.data.InMemoryProgressStorage
+import io.github.stremioauto.data.MetaDetail
 import io.github.stremioauto.data.ProgressStore
 import io.github.stremioauto.data.Repository
 import io.github.stremioauto.data.Settings
@@ -16,6 +18,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -26,6 +29,7 @@ class RepositoryTest {
     private lateinit var server: MockWebServer
     private lateinit var repo: Repository
     private lateinit var prefs: FakeSharedPreferences
+    private val datastorePutBodies = mutableListOf<String>()
 
     @Before
     fun setUp() {
@@ -46,11 +50,19 @@ class RepositoryTest {
                     path == "/api/addonCollectionGet" -> MockResponse().setBody(
                         """
                         {"result":{"addons":[
-                          {"transportUrl":"$base/fast/manifest.json","manifest":{"id":"fast","name":"Fast","types":["movie"],"resources":["catalog","meta","stream"],"catalogs":[{"type":"movie","id":"top","name":"Top"}]}},
+                          {"transportUrl":"$base/fast/manifest.json","manifest":{"id":"fast","name":"Fast","types":["movie"],"resources":["catalog","meta","stream"],"catalogs":[{"type":"movie","id":"top","name":"Top","extra":[{"name":"genre","options":["Action","Sci-Fi"]}]}]}},
                           {"transportUrl":"$base/slow/manifest.json","manifest":{"id":"slow","name":"Slow","types":["movie"],"resources":["stream"],"catalogs":[]}},
                           {"transportUrl":"$base/broken/manifest.json","manifest":{"id":"broken","name":"Broken","types":["movie"],"resources":["stream"],"catalogs":[]}}
                         ]}}
                         """.trimIndent(),
+                    )
+                    path == "/api/datastoreGet" -> MockResponse().setBody("""{"result":[]}""")
+                    path == "/api/datastorePut" -> {
+                        datastorePutBodies.add(request.body.readUtf8())
+                        MockResponse().setBody("""{"result":{"success":true}}""")
+                    }
+                    path == "/fast/catalog/movie/top/genre=Sci-Fi.json" -> MockResponse().setBody(
+                        """{"metas":[{"id":"tt_scifi","type":"movie","name":"Sci-Fi Hit","imdbRating":"8.9"}]}""",
                     )
                     path == "/fast/stream/movie/tt1.json" -> MockResponse().setBody(
                         """{"streams":[{"url":"$base/v.mp4","name":"Fast 1080p"}]}""",
@@ -99,6 +111,29 @@ class RepositoryTest {
         val ok = repo.login("u@test.com", "secret")
         assertEquals("tok123", ok.authKey)
         assertTrue(Account(prefs).isSignedIn)
+    }
+
+    @Test
+    fun filtersCatalogByGenreAndTogglesLocalAndSyncedLibrary() = runBlocking {
+        val cat = AddonClient.boardCatalogs(repo.addons()).first()
+        assertEquals(listOf("Action", "Sci-Fi"), cat.catalog.genreOptions())
+
+        val scifi = repo.catalogPage(cat, skip = 0, genre = "Sci-Fi")
+        assertEquals(1, scifi.size)
+        assertEquals("tt_scifi", scifi[0].id)
+
+        val meta = MetaDetail(id = "tt_scifi", type = "movie", name = "Sci-Fi Hit")
+        assertFalse(repo.isInLibrary(meta.id))
+        assertTrue(repo.toggleLibrary(meta))
+        assertTrue(repo.isInLibrary(meta.id))
+        assertTrue(repo.hasLibraryItems())
+        assertEquals(1, repo.library().size)
+
+        // Signed-in toggle syncs via /api/datastorePut
+        repo.login("u@test.com", "secret")
+        assertFalse(repo.toggleLibrary(meta))
+        assertFalse(repo.isInLibrary(meta.id))
+        assertTrue(datastorePutBodies.any { "\"tt_scifi\"" in it && "\"removed\":true" in it })
     }
 }
 
