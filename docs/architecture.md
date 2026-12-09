@@ -35,6 +35,17 @@ app/src/main/java/io/github/stremioauto/
 │   ├── SessionBridge.kt     Mirrors ExoPlayer state/metadata to framework MediaSession & routes steering-wheel/media-card actions
 │   ├── Gestures.kt          Pure math for double-tap skip, drag-to-seek, seek-bar tap, clock formatting (adapted from yt-auto)
 │   └── WheelKeys.kt         Steering-wheel tap-to-skip / hold-to-seek state machine (adapted from yt-auto)
+├── server/
+│   ├── Bencode.kt           BEP-3 bencode encoder/decoder with raw `info` slice capture for exact SHA-1 infoHash
+│   ├── TorrentMetainfo.kt   `.torrent` & `ut_metadata` info-dict parser + `.torrent` builder
+│   ├── EngineHelpers.kt     `GuessFileIdx`, `fileMustInclude` regex matcher, MIME table, `range-parser` parity, raw-byte URL encoding
+│   ├── PieceStore.kt        Contiguous disk-backed `RandomAccessFile` piece cache with SHA-1 verification, blocking streaming reads, and block seeding
+│   ├── PeerDiscovery.kt     HTTP/HTTPS tracker (BEP-3/23), UDP tracker (BEP-15), lightweight DHT `get_peers` (BEP-5), and direct peer sources
+│   ├── PeerWire.kt          TCP Peer Wire Protocol (BEP-3 + BEP-10 + BEP-9 `ut_metadata` leeching & seeding, 16-block pipelining)
+│   ├── TorrentEngine.kt     Swarm manager, inbound TCP listener, streaming lookahead piece scheduler, and `server.js`-compatible `statsJson`
+│   ├── SubtitlesConverter.kt  `/subtitles.vtt` and `/subtitles.srt` converter with millisecond offset and `&` escaping
+│   ├── StremioServer.kt     HTTP/1.1 `EngineFS` server (`/settings`, `/network-info`, `/stats.json`, `/create`, `/:ih/create`, `/:ih/:idx`, `/subtitles.*`, `/proxy`)
+│   └── BuiltInServerController.kt  Process-wide lazy lifecycle manager starting `StremioServer` on `127.0.0.1:11470..11474`
 └── car/
     ├── StremioCarAppService.kt  CarAppService (NAVIGATION category), CarConnection reconnect observer, session installer check
     ├── CarScreen.kt         Car Screen + SurfaceCallback building NavigationTemplate with action strips
@@ -50,3 +61,4 @@ app/src/main/java/io/github/stremioauto/
 2. **Playback only in the car:** Selecting a stream on the phone immediately starts playback if `CarSurfaceHost` is attached; otherwise `CarLink` stores it as `pending` and sets `MediaSession` to `STATE_ERROR` ("Open Stremio Auto in the car to play"), which `CarSurfaceHost` consumes automatically on attach.
 3. **Plain `Context` in `CarSurfaceHost`:** Separating `CarSurfaceHost` from `CarScreen` allows the exact same `VirtualDisplay` + `Presentation` + `PlayerView` rendering path to be driven in instrumented E2E tests using an `ImageReader` surface.
 4. **Software bitmaps in Coil (`allowHardware(false)`):** Prevents `GrallocUploadThread` hardware-bitmap EGL context stalls across `VirtualDisplay` boundaries on emulators and certain head-unit GPUs.
+5. **Pure-Kotlin bundled Stremio streaming server (`server/`):** Eliminates the need to run a separate Node.js runtime or native libtorrent binary while preserving HTTP/1.1 and BitTorrent wire parity with Stremio's original `server.js` v4.20.8 (verified by `OriginalServerParityTest`). `Settings.useBuiltInServer` defaults to `true`, with `Settings.effectiveServerUrl(context)` lazily booting `BuiltInServerController` on demand or falling back to a user-configured external server URL.

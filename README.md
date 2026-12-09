@@ -15,7 +15,7 @@ Watch your Stremio library and addons on your car's Android Auto screen, powered
 - **Series & autoplay next episode:** Season tabs (with Specials placed last), episode picker, and a 5-second autoplay countdown that automatically prefers the next episode's matching `bingeGroup` or same addon.
 - **Continue Watching & reconnect resume:** Tracks watch progress locally, merges with your Stremio account library, marks items watched at ≥ 92%, and resumes where you left off when reconnecting to the car.
 - **Phone companion & remote control:** Sign in to your Stremio account, manage custom addons by URL, search, queue streams for the car, and control active car playback from the bottom `RemoteBar`.
-- **Direct HTTP / Debrid & Torrent streaming server support:** Plays direct HTTP/HLS/Debrid addon streams directly (including custom `proxyHeaders`), and routes torrent (`infoHash`) streams through a Stremio streaming server.
+- **Built-in BitTorrent streaming server + Direct HTTP / Debrid support:** Plays direct HTTP/HLS/Debrid addon streams directly (including custom `proxyHeaders`), and streams P2P torrent (`infoHash`) streams out of the box using a bundled pure-Kotlin port of Stremio's `EngineFS` streaming server (no external Stremio app required; external server URL remains selectable in Settings).
 
 ## Requirements
 
@@ -47,10 +47,11 @@ If installer spoofing is not available on your phone:
 4. Force-stop Android Auto (or reboot the phone) and reconnect to your car.
 5. Under **Customize launcher**, confirm **Stremio Auto** is checked.
 
-## Streaming Server (for Torrents)
+## Built-In Streaming Server (for Torrents)
 
-- **Debrid & HTTP addons** (Real-Debrid, TorBox, AllDebrid, direct MP4/MKV/HLS streams) play **directly inside Stremio Auto**—no streaming server is required.
-- **P2P torrent streams** (`infoHash`) require a Stremio streaming server because Stremio Auto does not bundle a BitTorrent client. By default, Stremio Auto points at `http://127.0.0.1:11470` (the local server exposed when the official Stremio app is running on your phone). You can also point **Settings › Streaming Server** at a Stremio server running on your LAN and tap **Test** to verify connectivity.
+- **Debrid & HTTP addons** (Real-Debrid, TorBox, AllDebrid, direct MP4/MKV/HLS streams) play **directly inside Stremio Auto**.
+- **P2P torrent streams** (`infoHash`) work **out of the box** via Stremio Auto's bundled pure-Kotlin port of Stremio's original `EngineFS` streaming server (`server.js` v4.20.8) implementing BEP-3/5/9/10/15/23 BitTorrent peer wire, `ut_metadata`, HTTP/1.1 Range streaming with sequential piece prioritization, DLNA headers, `/subtitles.vtt` & `/subtitles.srt` conversion, and `/proxy`.
+- The built-in server is enabled by default under **Settings › Streaming Server** (listening locally on `127.0.0.1:11470`–`11474`). Uncheck **Use built-in streaming server** if you prefer to route torrents through an external Stremio streaming server on your phone or LAN, and tap **Test** to verify connectivity.
 
 ## How It Works
 
@@ -66,17 +67,20 @@ This project uses the shared JDK 21 and Android SDK linked under `tools/`:
 # Build signed release APK -> ./StremioAuto.apk
 ./gradlew :app:assembleRelease
 
-# Run JVM unit tests (offline)
+# Fetch original Stremio server.js (v4.20.8) used by the differential parity test suite
+tools/fetch-orig-server.sh
+
+# Run JVM unit tests + 7-part differential parity suite vs original server.js
 ./gradlew :app:testDebugUnitTest
 
 # Run JVM unit tests including live Stremio API + Cinemeta smoke test
 ./gradlew :app:testDebugUnitTest -Dlive=1
 
-# Run full verification suite (unit tests, release build, all emulator E2E tests, release smoke test)
+# Run full verification suite (unit + parity tests, release build, all emulator E2E tests, release smoke test)
 tools/check.sh
 
 # Run a single E2E class on the emulator (saves screenshots to app/build/e2e-shots/)
-tools/e2e.sh CarPlaybackE2E
+tools/e2e.sh BuiltInTorrentE2E
 ```
 
 ### Release Signing Keystore
@@ -94,7 +98,7 @@ The automated E2E suite runs on a headless `google_apis` emulator without a real
 ## Documentation
 
 - [docs/architecture.md](docs/architecture.md) — module/package architecture, car projection pipeline, and playback flow.
-- [docs/testing.md](docs/testing.md) — unit tests, all 12 instrumented E2E suites, and emulator testing strategy.
+- [docs/testing.md](docs/testing.md) — unit tests, differential parity suite vs original `server.js`, all 13 instrumented E2E suites, and emulator testing strategy.
 
 ## Credits
 

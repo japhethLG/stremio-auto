@@ -142,7 +142,11 @@ class CarPlayer(
         trackSelector.setParameters(builder)
     }
 
-    fun play(request: PlayRequest, externalSubtitles: List<SubtitleItem> = emptyList()) {
+    fun play(
+        request: PlayRequest,
+        externalSubtitles: List<SubtitleItem> = emptyList(),
+        serverUrl: String = settings.serverUrl,
+    ) {
         currentRequest = request
         lastError = null
         val stream = StreamItem.fromRawJson(request.streamJson)
@@ -152,7 +156,7 @@ class CarPlayer(
             listeners.toList().forEach { it.onError(msg) }
             return
         }
-        val playable = StreamResolver.resolve(stream, settings.serverUrl)
+        val playable = StreamResolver.resolve(stream, serverUrl)
         if (playable == null) {
             val msg = "Unsupported stream format"
             lastError = msg

@@ -72,8 +72,8 @@ class ModelsAndResolverTest {
         )!!
         assertTrue(torrentWithIdx.needsServer)
         assertTrue(torrentWithIdx.url.startsWith("http://127.0.0.1:11470/abcdef123456/2?"))
-        assertTrue(torrentWithIdx.url.contains("tr=udp%3A%2F%2Ft1.org%3A80"))
-        assertTrue(torrentWithIdx.url.contains("tr=http%3A%2F%2Ft2.org%2Fann"))
+        assertTrue(torrentWithIdx.url.contains("tr=tracker%3Audp%3A%2F%2Ft1.org%3A80"))
+        assertTrue(torrentWithIdx.url.contains("tr=tracker%3Ahttp%3A%2F%2Ft2.org%2Fann"))
         assertFalse(torrentWithIdx.url.contains("dht"))
 
         val torrentNoIdx = StreamResolver.resolve(

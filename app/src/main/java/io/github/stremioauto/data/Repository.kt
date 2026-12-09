@@ -24,6 +24,7 @@ class Repository(
     private val account: Account,
     val progress: ProgressStore,
     streamTimeoutSec: Long = 10L,
+    private val serverUrlProvider: () -> String = { settings.serverUrl },
 ) {
     private val streamHttp: OkHttpClient = http.newBuilder()
         .callTimeout(streamTimeoutSec, TimeUnit.SECONDS)
@@ -191,7 +192,10 @@ class Repository(
         return progress.mergeWithLibrary(lib)
     }
 
-    suspend fun isStreamingServerReachable(): Boolean = api.checkStreamingServer(settings.serverUrl)
+    suspend fun isStreamingServerReachable(): Boolean {
+        val url = withContext(Dispatchers.IO) { serverUrlProvider() }
+        return api.checkStreamingServer(url)
+    }
 
     private suspend fun getText(client: OkHttpClient, url: String): String = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).get().build()

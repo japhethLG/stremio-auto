@@ -3,6 +3,7 @@ package io.github.stremioauto.data
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.stremioauto.BuildConfig
+import io.github.stremioauto.server.BuiltInServerController
 import kotlinx.serialization.encodeToString
 import java.util.Locale
 
@@ -40,11 +41,18 @@ class Settings(private val prefs: SharedPreferences) {
             }
         }
 
+    var useBuiltInServer: Boolean
+        get() = prefs.getBoolean(KEY_USE_BUILT_IN_SERVER, true)
+        set(value) { prefs.edit().putBoolean(KEY_USE_BUILT_IN_SERVER, value).apply() }
+
     var serverUrl: String
         get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
         set(value) {
             prefs.edit().putString(KEY_SERVER_URL, value.trim().ifBlank { DEFAULT_SERVER_URL }).apply()
         }
+
+    fun effectiveServerUrl(context: Context): String =
+        if (useBuiltInServer) BuiltInServerController.ensureStarted(context) else serverUrl
 
     var aspect: VideoAspect
         get() = VideoAspect.fromKey(prefs.getString(KEY_ASPECT, VideoAspect.FIT.key))
@@ -138,6 +146,7 @@ class Settings(private val prefs: SharedPreferences) {
         const val DEFAULT_SERVER_URL = "http://127.0.0.1:11470"
 
         const val KEY_API_BASE = "api_base"
+        const val KEY_USE_BUILT_IN_SERVER = "use_built_in_server"
         const val KEY_SERVER_URL = "server_url"
         const val KEY_ASPECT = "aspect"
         const val KEY_SUBTITLE_SIZE = "subtitle_size"

@@ -91,6 +91,20 @@ kotlin {
 
 tasks.withType<Test>().configureEach {
     System.getProperty("live")?.let { systemProperty("live", it) }
+    val origServerFile = rootProject.file("reference/stremio-server/server.js")
+    if (origServerFile.exists()) {
+        systemProperty("origServer", origServerFile.absolutePath)
+    }
+    System.getProperty("origServer")?.let { systemProperty("origServer", it) }
+    val defaultNode = listOf(
+        "/Users/japhethgofredo/.nvm/versions/node/v24.22.1/bin/node",
+        "/usr/local/bin/node",
+        "/opt/homebrew/bin/node",
+    ).firstOrNull { file(it).exists() }
+    val nodePath = System.getProperty("nodeBin") ?: defaultNode
+    if (nodePath != null) {
+        systemProperty("nodeBin", nodePath)
+    }
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

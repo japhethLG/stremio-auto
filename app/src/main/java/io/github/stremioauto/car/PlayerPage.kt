@@ -326,9 +326,26 @@ class PlayerPage(
             } catch (_: Throwable) {
                 emptyList()
             }
+            val parsedStream = io.github.stremioauto.data.StreamItem.fromRawJson(request.streamJson)
+            val needsServer = parsedStream != null &&
+                parsedStream.url.isNullOrBlank() &&
+                !parsedStream.infoHash.isNullOrBlank()
+            val resolvedServerUrl = if (needsServer) {
+                try {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        app.settings.effectiveServerUrl(app.context)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    app.settings.serverUrl
+                }
+            } else {
+                app.settings.serverUrl
+            }
             ensureActive()
             if (currentRequest === request) {
-                player.play(request, subs)
+                player.play(request, subs, resolvedServerUrl)
             }
         }
     }

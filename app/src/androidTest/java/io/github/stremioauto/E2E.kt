@@ -47,11 +47,16 @@ object E2E {
         return ref.get() as T
     }
 
-    fun configureFake(fake: FakeStremio, serverUrlOverride: String? = null) {
+    fun configureFake(
+        fake: FakeStremio,
+        serverUrlOverride: String? = null,
+        useBuiltInServer: Boolean = false,
+    ) {
         val ctx = targetCtx
         ctx.getSharedPreferences(Settings.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         val settings = Settings(ctx)
         settings.apiBase = fake.apiBase
+        settings.useBuiltInServer = useBuiltInServer
         settings.serverUrl = serverUrlOverride ?: fake.serverUrl
         AppGraph.resetForTest()
         CarLink.resetForTest()

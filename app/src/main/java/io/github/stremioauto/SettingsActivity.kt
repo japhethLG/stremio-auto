@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SettingsActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -163,12 +164,53 @@ class SettingsActivity : Activity() {
             textSize = 13f
             setPadding(0, dp(6), 0, 0)
         }
+        fun refreshServerUi(useBuiltIn: Boolean) {
+            serverInput.isEnabled = !useBuiltIn
+            serverInput.alpha = if (useBuiltIn) 0.5f else 1.0f
+            if (useBuiltIn) {
+                serverStatusTv.setTextColor(UiColors.TEXT_SECONDARY)
+                serverStatusTv.text = "Starting built-in server…"
+                scope.launch {
+                    try {
+                        val url = withContext(Dispatchers.IO) {
+                            app.settings.effectiveServerUrl(this@SettingsActivity)
+                        }
+                        if (app.settings.useBuiltInServer) {
+                            serverStatusTv.setTextColor(Color.parseColor("#66BB6A"))
+                            serverStatusTv.text = "Built-in server active at $url"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        if (app.settings.useBuiltInServer) {
+                            serverStatusTv.setTextColor(UiColors.ERROR)
+                            serverStatusTv.text = t.message ?: "Failed to start built-in server"
+                        }
+                    }
+                }
+            } else {
+                serverStatusTv.setTextColor(UiColors.TEXT_SECONDARY)
+                serverStatusTv.text = "Using external streaming server"
+            }
+        }
+        val builtInToggle = toggleRow(
+            "Use built-in streaming server",
+            "settings:builtin_server",
+            app.settings.useBuiltInServer,
+        ) { checked ->
+            app.settings.useBuiltInServer = checked
+            refreshServerUi(checked)
+        }
+        serverCard.addView(builtInToggle)
         val serverRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, 0)
             addView(serverInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(primaryButton("Test", "settings:server_test_btn") {
-                app.settings.serverUrl = serverInput.text.toString()
+                if (!app.settings.useBuiltInServer) {
+                    app.settings.serverUrl = serverInput.text.toString()
+                }
                 serverStatusTv.text = "Testing…"
                 scope.launch {
                     val ok = app.repository.isStreamingServerReachable()
@@ -181,6 +223,7 @@ class SettingsActivity : Activity() {
         }
         serverCard.addView(serverRow)
         serverCard.addView(serverStatusTv)
+        refreshServerUi(app.settings.useBuiltInServer)
         body.addView(serverCard)
 
         // 4. Playback & Language preferences

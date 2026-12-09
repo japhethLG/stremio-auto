@@ -23,6 +23,16 @@ Running the real Android Auto host (`com.google.android.projection.gearhead`) on
 - `ProgressStoreTest`: Resume threshold, ≥ 92% watched removal, local-over-account Continue Watching merge.
 - `RepositoryTest`: MockWebServer tests for default addons, login `ApiException` mapping, and per-addon timeout/error isolation during parallel stream loading.
 - `CarHelpersTest`: Double-tap skip, drag-to-seek, seek-bar tap, clock formatting, split-screen `contentBounds`, `WheelKeys` tap/hold, `InstallCheck`.
+- `server/BencodeAndMetainfoTest`: Bencode round-trip & lexicographic key sorting, raw `info` SHA-1 exactness, single/multi-file `.torrent` build & parse, `GuessFileIdx`, `fileMustInclude`, byte range parsing, and `/subtitles.vtt`/`/subtitles.srt` conversion.
+- `server/BitTorrentWireTest`: Loopback BEP-3/23 HTTP tracker + Kotlin seeder + magnet-only Kotlin leecher verifying BEP-9 `ut_metadata`, cross-piece mid-file seeking, and SHA-1 corrupt-piece rejection.
+- `server/OriginalServerParityTest`: **7-part differential parity suite** booting the real original Stremio `server.js` v4.20.8 (downloaded via `tools/fetch-orig-server.sh`) under Node alongside our Kotlin `StremioServer` and comparing both servers side-by-side:
+  1. `GET`/`POST /settings`, `/network-info`, `/favicon.ico` (`404`), and CORS preflight/headers.
+  2. Engine lifecycle: `POST /create`, `POST /:ih/create` (`fileMustInclude` & `guessFileIdx`), `/stats.json?sys=1`, `/:ih/stats.json`, `/:ih/:idx/stats.json`, `/:ih/remove`, `/removeAll`.
+  3. HTTP streaming (`200`, `HEAD`, `206` start/cross-piece/open-tail/suffix ranges, `idx=-1` auto-selection, filename route, `?f=`, `?external=1` `307`, `?download=1`, `?subtitles=`, DLNA headers, `500` errors, and byte-for-byte SHA-256 equality).
+  4. Magnet-only BEP-9 `ut_metadata` fetch via loopback tracker.
+  5. `/subtitles.vtt` & `/subtitles.srt` (with/without `offset=1500`, `&` escaping, and `500` on missing upstream).
+  6. `/proxy/:opts/:pathname` HTTPS forwarding, `h=`/`r=` header injection, and HLS `.m3u8` playlist rewriting.
+  7. Bidirectional BitTorrent wire interoperability: Kotlin seeds -> Original `server.js` leeches (magnet-only) AND Original `server.js` seeds -> fresh Kotlin `StremioServer` leeches (magnet-only), both verified by SHA-256.
 - `LiveApiJvmTest` (opt-in via `-Dlive=1`): Exercises `StremioApi` and `Repository` directly against live `https://api.strem.io` and `https://v3-cinemeta.strem.io` (movie catalog ≥ 10 items, movie detail, and series `tt0944947` with 128 episodes and season 0 last).
 
 ## Instrumented E2E Tests (`app/src/androidTest`)
@@ -40,4 +50,5 @@ All mocked E2E tests run against `FakeStremio` (an in-process `MockWebServer` on
 9. `PhoneLoginE2E`: Wrong password error mapping, valid sign-in, account-only Addon C sync, Library chip on phone board, and sign-out.
 10. `PhoneAddonsE2E`: Adding custom Addon D by URL, verifying its catalog chip on the board, removing it, and error handling on a 404 manifest URL.
 11. `PhoneBrowseRemoteE2E`: Phone search -> detail -> stream tap queues pending with waiting message -> attaching `CarHarness` auto-plays -> phone `RemoteBar` controls +10 s and pause on the car player.
-12. `LiveSmokeE2E` (opt-in via `LIVE=1`): Runs the live Cinemeta board + detail flow on-device (best run on a real phone or an emulator with unrestricted external Cloudflare connectivity; on headless emulators where netsim drops Cloudflare packets, use `./gradlew :app:testDebugUnitTest -Dlive=1` instead).
+12. `BuiltInTorrentE2E`: Real multi-file BitTorrent streaming through the bundled pure-Kotlin `BuiltInServerController` + `StremioServer` against a loopback tracker + seeder on the Android 15 emulator — verifies torrent rows are enabled (not greyed out), plays `sample.mp4` (`fileIdx=1`) with verified non-blank video frame (`car-builtin-torrent.png`), and auto-selects `long_1080p_lowbitrate.mp4` (`fileIdx=null` -> `-1`) with +10 s double-tap HTTP `206` Range seeking.
+13. `LiveSmokeE2E` (opt-in via `LIVE=1`): Runs the live Cinemeta board + detail flow on-device (best run on a real phone or an emulator with unrestricted external Cloudflare connectivity; on headless emulators where netsim drops Cloudflare packets, use `./gradlew :app:testDebugUnitTest -Dlive=1` instead).

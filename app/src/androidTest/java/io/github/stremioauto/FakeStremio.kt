@@ -58,6 +58,9 @@ class FakeStremio : Closeable {
     val requests: CopyOnWriteArrayList<LoggedRequest> = CopyOnWriteArrayList()
 
     @Volatile
+    var extraMovieStreams: List<JsonObject> = emptyList()
+
+    @Volatile
     var port: Int = 0
         private set
 
@@ -568,6 +571,7 @@ class FakeStremio : Closeable {
             return when (addon) {
                 "a" -> jsonResponse(200, buildJsonObject {
                     putJsonArray("streams") {
+                        for (extra in extraMovieStreams) add(extra)
                         addJsonObject {
                             put("name", "Direct MP4 1080p")
                             put("title", "1080p MP4 · Direct")

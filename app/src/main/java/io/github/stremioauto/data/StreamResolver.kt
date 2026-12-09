@@ -28,9 +28,8 @@ object StreamResolver {
         val idx = stream.fileIdx ?: -1
         val base = serverUrl.trim().trimEnd('/')
         val trackers = stream.sources
-            .filter { it.startsWith("tracker:") }
-            .map { it.removePrefix("tracker:").trim() }
-            .filter { it.isNotEmpty() }
+            .map { it.trim() }
+            .filter { it.startsWith("tracker:") && it.removePrefix("tracker:").isNotBlank() }
         val query = if (trackers.isEmpty()) {
             ""
         } else {

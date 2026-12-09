@@ -7,6 +7,7 @@ import io.github.stremioauto.data.ProgressStore
 import io.github.stremioauto.data.Repository
 import io.github.stremioauto.data.Settings
 import io.github.stremioauto.data.StremioApi
+import io.github.stremioauto.server.BuiltInServerController
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -34,7 +35,9 @@ object AppGraph {
         val account: Account = Account(context)
         val progress: ProgressStore = ProgressStore(context)
         val api: StremioApi = StremioApi(http) { settings.apiBase }
-        val repository: Repository = Repository(http, api, settings, account, progress)
+        val repository: Repository = Repository(http, api, settings, account, progress) {
+            settings.effectiveServerUrl(context)
+        }
     }
 
     fun get(context: Context): Container {
@@ -46,6 +49,7 @@ object AppGraph {
 
     fun resetForTest() {
         synchronized(this) {
+            BuiltInServerController.stop()
             instance?.repository?.invalidateAll()
             instance = null
         }
