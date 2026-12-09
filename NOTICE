@@ -1,0 +1,11 @@
+Stremio Auto
+
+Portions derived from yt-auto by Evandro Begati, licensed under the MIT License
+(https://github.com/begati/yt-auto).
+Specifically, the Android Auto navigation-surface VirtualDisplay/Presentation projection
+technique, surface inset calculation, gesture math, steering-wheel hold detection,
+MediaSession remote bar pattern, and Play Store installer check were adapted from yt-auto.
+
+Third-party libraries include AndroidX Car App Library, AndroidX Media3 (Apache-2.0),
+Jellyfin Media3 FFmpeg Decoder, OkHttp (Apache-2.0), Coil (Apache-2.0), and
+Kotlinx Serialization/Coroutines (Apache-2.0).

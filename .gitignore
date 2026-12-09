@@ -1,0 +1,13 @@
+reference/
+build/
+.gradle/
+.kotlin/
+local.properties
+signing/*.jks
+signing/keystore.properties
+tools/avd/
+StremioAuto.apk
+app/build/
+.DS_Store
+*.iml
+.idea/
