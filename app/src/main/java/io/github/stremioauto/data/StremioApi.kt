@@ -54,8 +54,8 @@ class StremioApi(
                     }
                 val error = root["error"] as? JsonObject
                 if (error != null) {
-                    val msg = error["message"]?.jsonPrimitive?.contentOrNull ?: "Request failed"
-                    val code = error["code"]?.jsonPrimitive?.intOrNull ?: resp.code
+                    val msg = (error["message"] as? JsonPrimitive)?.contentOrNull ?: "Request failed"
+                    val code = (error["code"] as? JsonPrimitive)?.intOrNull ?: resp.code
                     throw ApiException(msg, code)
                 }
                 if (!resp.isSuccessful) {
@@ -72,12 +72,12 @@ class StremioApi(
             put("password", password)
             put("facebook", false)
         }
-        val result = postApi("login", body).jsonObject
-        val authKey = result["authKey"]?.jsonPrimitive?.contentOrNull
+        val result = postApi("login", body) as? JsonObject ?: throw ApiException("Invalid login response")
+        val authKey = (result["authKey"] as? JsonPrimitive)?.contentOrNull
             ?.takeIf { it.isNotBlank() }
             ?: throw ApiException("Missing authKey")
         val userEmail = (result["user"] as? JsonObject)
-            ?.get("email")?.jsonPrimitive?.contentOrNull
+            ?.let { it["email"] as? JsonPrimitive }?.contentOrNull
             ?.takeIf { it.isNotBlank() }
             ?: email
         return LoginResult(authKey = authKey, email = userEmail)
@@ -97,7 +97,7 @@ class StremioApi(
             put("authKey", authKey?.let { JsonPrimitive(it) } ?: JsonPrimitive(null as String?))
             put("update", true)
         }
-        val result = postApi("addonCollectionGet", body).jsonObject
+        val result = postApi("addonCollectionGet", body) as? JsonObject ?: return emptyList()
         val addonsEl = result["addons"] as? JsonArray ?: return emptyList()
         return addonsEl.mapNotNull { el ->
             runCatching { stremioJson.decodeFromJsonElement<AddonDescriptor>(el) }.getOrNull()

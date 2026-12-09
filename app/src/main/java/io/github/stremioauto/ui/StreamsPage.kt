@@ -16,6 +16,7 @@ import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.SeriesVideoRef
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.Video
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,6 +162,8 @@ class StreamsPage(
                 } else {
                     listView.visibility = View.VISIBLE
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 loadingOverlay.visibility = View.GONE
                 errorHolder.removeAllViews()

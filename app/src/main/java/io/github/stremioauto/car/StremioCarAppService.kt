@@ -6,22 +6,36 @@ import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.car.app.connection.CarConnection
 import androidx.car.app.validation.HostValidator
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import io.github.stremioauto.CarLink
 import io.github.stremioauto.InstallCheck
 
 class StremioCarAppService : CarAppService() {
+    private var connectionType: LiveData<Int>? = null
+    private var connectionObserver: Observer<Int>? = null
+
     override fun createHostValidator(): HostValidator = HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
 
     override fun onCreate() {
         super.onCreate()
-        if (!watchingConnection) {
-            watchingConnection = true
-            CarConnection(applicationContext).type.observeForever { type ->
-                if (type == CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {
-                    CarLink.onCarDisconnected(applicationContext)
-                }
+        val appCtx = applicationContext
+        val live = CarConnection(appCtx).type
+        val obs = Observer<Int> { type ->
+            if (type == CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {
+                CarLink.onCarDisconnected(appCtx)
             }
         }
+        connectionType = live
+        connectionObserver = obs
+        live.observeForever(obs)
+    }
+
+    override fun onDestroy() {
+        connectionObserver?.let { obs -> connectionType?.removeObserver(obs) }
+        connectionObserver = null
+        connectionType = null
+        super.onDestroy()
     }
 
     override fun onCreateSession(): Session = object : Session() {
@@ -32,9 +46,5 @@ class StremioCarAppService : CarAppService() {
         }
 
         override fun onCreateScreen(intent: Intent): Screen = CarScreen(carContext)
-    }
-
-    companion object {
-        private var watchingConnection = false
     }
 }

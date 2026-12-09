@@ -13,6 +13,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.stremioauto.data.MetaPreview
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -109,6 +110,8 @@ class SearchResultsPage(
                 } else {
                     listView.visibility = View.VISIBLE
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 loadingOverlay.visibility = View.GONE
                 errorHolder.removeAllViews()

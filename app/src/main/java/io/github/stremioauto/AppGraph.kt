@@ -27,6 +27,7 @@ object AppGraph {
             .build()
         val imageLoader: ImageLoader = ImageLoader.Builder(context)
             .okHttpClient(http)
+            .allowHardware(false)
             .crossfade(false)
             .build()
         val settings: Settings = Settings(context)

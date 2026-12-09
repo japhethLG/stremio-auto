@@ -189,11 +189,17 @@ class CarPlayer(
             itemBuilder.setSubtitleConfigurations(subConfigs)
         }
 
-        val mediaSource = mediaSourceFactory.createMediaSource(itemBuilder.build())
-        exoPlayer.stop()
-        exoPlayer.setMediaSource(mediaSource, request.startPositionMs.coerceAtLeast(0L))
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        try {
+            val mediaSource = mediaSourceFactory.createMediaSource(itemBuilder.build())
+            exoPlayer.stop()
+            exoPlayer.setMediaSource(mediaSource, request.startPositionMs.coerceAtLeast(0L))
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        } catch (t: Throwable) {
+            val msg = t.message ?: "Unable to open stream"
+            lastError = msg
+            listeners.toList().forEach { it.onError(msg) }
+        }
     }
 
     fun play() {
@@ -291,6 +297,7 @@ class CarPlayer(
         val groups = exoPlayer.currentTracks.groups
         if (choice.groupIndex !in groups.indices) return
         val g = groups[choice.groupIndex]
+        if (g.type != C.TRACK_TYPE_AUDIO || choice.trackIndex !in 0 until g.length) return
         val override = TrackSelectionOverride(g.mediaTrackGroup, listOf(choice.trackIndex))
         trackSelector.setParameters(
             trackSelector.buildUponParameters()
@@ -308,6 +315,7 @@ class CarPlayer(
             val groups = exoPlayer.currentTracks.groups
             if (choice.groupIndex !in groups.indices) return
             val g = groups[choice.groupIndex]
+            if (g.type != C.TRACK_TYPE_TEXT || choice.trackIndex !in 0 until g.length) return
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             builder.addOverride(TrackSelectionOverride(g.mediaTrackGroup, listOf(choice.trackIndex)))
         }

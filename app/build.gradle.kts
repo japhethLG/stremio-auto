@@ -90,6 +90,7 @@ kotlin {
 }
 
 tasks.withType<Test>().configureEach {
+    System.getProperty("live")?.let { systemProperty("live", it) }
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -125,7 +126,9 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-    androidTestImplementation("androidx.car.app:app-testing:1.7.0")
+    androidTestImplementation("androidx.car.app:app-testing:1.7.0") {
+        exclude(group = "org.robolectric")
+    }
     androidTestImplementation(kotlin("test"))
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     androidTestUtil("androidx.test:orchestrator:1.6.1")

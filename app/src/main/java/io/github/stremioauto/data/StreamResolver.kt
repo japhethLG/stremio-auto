@@ -51,7 +51,6 @@ object StreamResolver {
         val path = url.substringBefore('?').substringBefore('#').lowercase()
         return when {
             path.endsWith(".m3u8") || ".m3u8" in url.lowercase() -> "application/x-mpegURL"
-            path.endsWith(".mpd") -> "application/dash+xml"
             else -> null
         }
     }

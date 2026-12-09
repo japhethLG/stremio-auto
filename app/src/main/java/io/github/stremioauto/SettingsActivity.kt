@@ -19,6 +19,7 @@ import io.github.stremioauto.data.VideoAspect
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.roundedBg
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -122,6 +123,8 @@ class SettingsActivity : Activity() {
                         addonStatusTv.text = "Added ${added.manifest.name}"
                         addonStatusTv.visibility = View.VISIBLE
                         renderAddonsList()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (t: Throwable) {
                         addonStatusTv.setTextColor(UiColors.ERROR)
                         addonStatusTv.text = t.message ?: "Failed to add addon"
@@ -299,6 +302,8 @@ class SettingsActivity : Activity() {
                         app.repository.login(email, pass)
                         renderAccountSection()
                         renderAddonsList()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (t: Throwable) {
                         errTv.text = t.message ?: "Login failed"
                         errTv.visibility = View.VISIBLE
@@ -317,7 +322,13 @@ class SettingsActivity : Activity() {
             textSize = 13f
         })
         scope.launch {
-            val addons = runCatching { app.repository.addons(forceRefresh = true) }.getOrDefault(emptyList())
+            val addons = try {
+                app.repository.addons(forceRefresh = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
             addonsListContainer.removeAllViews()
             if (addons.isEmpty()) {
                 addonsListContainer.addView(TextView(this@SettingsActivity).apply {

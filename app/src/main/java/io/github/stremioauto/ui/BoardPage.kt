@@ -19,6 +19,7 @@ import io.github.stremioauto.data.CatalogRef
 import io.github.stremioauto.data.ContinueWatchingEntry
 import io.github.stremioauto.data.MetaPreview
 import io.github.stremioauto.data.PlayRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -180,6 +181,8 @@ class BoardPage(
                     cardAdapter.notifyDataSetChanged()
                     showEmpty("No catalogs installed. Add addons in Settings.")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 showError(t.message ?: "Failed to load catalogs") { refresh(preserveSelection = false) }
             }
@@ -233,6 +236,8 @@ class BoardPage(
                 gridView.scrollToPosition(0)
                 loadingPage = false
                 if (items.isEmpty()) showEmpty("No items in ${chip.label}") else showGrid()
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 loadingPage = false
                 showError(t.message ?: "Failed to load ${chip.label}") { loadChipContent(chip) }
@@ -260,6 +265,8 @@ class BoardPage(
                     cards.addAll(unique)
                     cardAdapter.notifyItemRangeInserted(start, unique.size)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 hasMore = false
             } finally {
@@ -351,7 +358,7 @@ class BoardPage(
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
                 minHeight = ctx.dp(if (config.isCar) 44 else 38)
-                setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(8))
+                setPadding(ctx.dp(18), ctx.dp(8), ctx.dp(18), ctx.dp(8))
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.WRAP_CONTENT,
                     RecyclerView.LayoutParams.WRAP_CONTENT,
@@ -370,6 +377,7 @@ class BoardPage(
             holder.tv.contentDescription = chip.label
             holder.tv.setTextColor(if (selected) Color.WHITE else UiColors.TEXT_SECONDARY)
             holder.tv.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            holder.tv.requestLayout()
             holder.tv.background = roundedBg(
                 fillColor = if (selected) UiColors.SURFACE_SELECTED else UiColors.SURFACE_ALT,
                 radiusDp = 20,

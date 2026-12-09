@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import io.github.stremioauto.car.CarSurfaceHost
 import io.github.stremioauto.data.PlayRequest
 
@@ -18,6 +20,7 @@ object CarLink {
     @Volatile var pending: PlayRequest? = null
     @Volatile var reconnectRequest: PlayRequest? = null
     @Volatile var sharedSession: MediaSession? = null
+    @Volatile var activeSessionCallback: MediaSession.Callback? = null
     @Volatile private var appContext: Context? = null
 
     val hasCarPlayer: Boolean get() = host?.inPlayer == true
@@ -52,7 +55,7 @@ object CarLink {
         sharedSession?.let { return it }
         return synchronized(this) {
             sharedSession ?: MediaSession(ctx.applicationContext, "stremio-auto").also { session ->
-                session.setCallback(idleCallback)
+                session.setCallback(idleCallback, Handler(Looper.getMainLooper()))
                 session.setPlaybackState(buildPlaybackState(false))
                 session.isActive = true
                 sharedSession = session
@@ -120,6 +123,7 @@ object CarLink {
         if (settings.resumeOnReconnect && currentReq != null) {
             val savedPos = AppGraph.get(ctx).progress.get(currentReq.videoId)?.positionMs ?: 0L
             reconnectRequest = currentReq.copy(startPositionMs = savedPos)
+            sharedSession?.setPlaybackState(buildPlaybackState(false, savedPos))
         } else {
             reconnectRequest = null
             if (pending == null) {
@@ -133,7 +137,8 @@ object CarLink {
         host = null
         pending = null
         reconnectRequest = null
-        sharedSession?.setCallback(idleCallback)
+        activeSessionCallback = null
+        sharedSession?.setCallback(idleCallback, Handler(Looper.getMainLooper()))
         sharedSession?.setMetadata(null)
         sharedSession?.setPlaybackState(buildPlaybackState(false))
     }

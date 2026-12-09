@@ -55,6 +55,7 @@ class CarSurfaceHost(
 
     private var visibleArea: List<Int>? = null
     private var stableArea: List<Int>? = null
+    private var released = false
 
     // Drag-to-seek state in player (adapted from yt-auto)
     private var dragSeeking = false
@@ -84,6 +85,7 @@ class CarSurfaceHost(
     fun currentPlayRequest(): PlayRequest? = if (inPlayer) player?.currentRequest else null
 
     fun attach(surface: Surface, width: Int, height: Int, dpi: Int) {
+        if (released || width <= 0 || height <= 0 || dpi <= 0) return
         CarLink.host = this
         val size = listOf(width, height, dpi)
         if (display != null && size == displaySize && presentation != null) {
@@ -99,7 +101,7 @@ class CarSurfaceHost(
         teardownPresentationOnly()
 
         val dm = appContext.getSystemService(DisplayManager::class.java)
-        val vd = dm.createVirtualDisplay("stremio-auto", width, height, dpi, surface, 0)
+        val vd = dm.createVirtualDisplay("stremio-auto", width, height, dpi, surface, 0) ?: return
         display = vd
         displaySize = size
 
@@ -338,13 +340,22 @@ class CarSurfaceHost(
     }
 
     fun release() {
+        if (released) return
+        released = true
+        val savedPos = player?.positionMs ?: 0L
         playerPage?.saveProgressNow()
         teardownPresentationOnly()
+        ui.removeCallbacksAndMessages(null)
         app.settings.unregisterListener(prefListener)
         sessionBridge?.release()
         sessionBridge = null
         player?.release()
         player = null
-        if (CarLink.host === this) CarLink.host = null
+        if (CarLink.host === this) {
+            CarLink.host = null
+            if (CarLink.pending == null) {
+                CarLink.sharedSession?.setPlaybackState(CarLink.buildPlaybackState(false, savedPos))
+            }
+        }
     }
 }

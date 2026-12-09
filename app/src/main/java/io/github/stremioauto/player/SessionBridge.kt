@@ -106,7 +106,8 @@ class SessionBridge(
     }
 
     init {
-        session.setCallback(callback)
+        CarLink.activeSessionCallback = callback
+        session.setCallback(callback, ui)
         player.addListener(this)
     }
 
@@ -187,8 +188,11 @@ class SessionBridge(
 
     fun release() {
         released = true
-        ui.removeCallbacks(wheelTick)
+        ui.removeCallbacksAndMessages(null)
         player.removeListener(this)
-        session.setCallback(CarLink.idleCallback)
+        if (CarLink.activeSessionCallback === callback) {
+            CarLink.activeSessionCallback = null
+            session.setCallback(CarLink.idleCallback, ui)
+        }
     }
 }

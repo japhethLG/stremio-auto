@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.stremioauto.data.MetaDetail
 import io.github.stremioauto.data.Video
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -176,6 +177,8 @@ class DetailPage(
                 detail = m
                 bindDetail(m)
                 loadingOverlay.visibility = View.GONE
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 loadingOverlay.visibility = View.GONE
                 errorHolder.removeAllViews()
@@ -191,15 +194,15 @@ class DetailPage(
         loadPoster(bgImage, m.background ?: m.poster, imageLoader)
 
         val infoParts = listOfNotNull(
-            m.releaseInfo?.takeIf { it.isNotBlank() },
+            m.displayReleaseInfo,
             m.imdbRating?.takeIf { it.isNotBlank() }?.let { "★ $it" },
             m.runtime?.takeIf { it.isNotBlank() },
         )
         metaInfoView.text = infoParts.joinToString("  ·  ")
         metaInfoView.visibility = if (infoParts.isEmpty()) View.GONE else View.VISIBLE
 
-        genresView.text = m.genres.joinToString(", ")
-        genresView.visibility = if (m.genres.isEmpty()) View.GONE else View.VISIBLE
+        genresView.text = m.allGenres.joinToString(", ")
+        genresView.visibility = if (m.allGenres.isEmpty()) View.GONE else View.VISIBLE
 
         descriptionView.text = m.description.orEmpty()
         descriptionView.visibility = if (m.description.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -262,9 +265,10 @@ class DetailPage(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
-        if (!ep.overview.isNullOrBlank()) {
+        val epOverview = ep.displayOverview
+        if (!epOverview.isNullOrBlank()) {
             col.addView(TextView(ctx).apply {
-                text = ep.overview
+                text = epOverview
                 setTextColor(UiColors.TEXT_SECONDARY)
                 textSize = 12f * config.textScale
                 maxLines = 2

@@ -223,23 +223,27 @@ class CarHarness(
 ) : Closeable {
     private val readerThread = HandlerThread("car-frame-reader").apply { start() }
     private val readerHandler = Handler(readerThread.looper)
-    private val reader: ImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+    private val reader: ImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 5)
     private val latestLock = Any()
     private var latestBitmap: Bitmap? = null
+    @Volatile private var isClosed = false
 
     val host: CarSurfaceHost
 
     init {
         reader.setOnImageAvailableListener({ r ->
-            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                val bmp = E2E.imageToBitmap(img)
-                synchronized(latestLock) {
+            synchronized(latestLock) {
+                if (isClosed) return@setOnImageAvailableListener
+                val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                try {
+                    val bmp = E2E.imageToBitmap(img)
                     latestBitmap?.recycle()
                     latestBitmap = bmp
+                } catch (_: IllegalStateException) {
+                    // Reader closing concurrently
+                } finally {
+                    runCatching { img.close() }
                 }
-            } finally {
-                img.close()
             }
         }, readerHandler)
 
@@ -301,13 +305,15 @@ class CarHarness(
     }
 
     override fun close() {
+        isClosed = true
         E2E.runOnMain { host.release() }
-        reader.setOnImageAvailableListener(null, null)
-        reader.close()
-        readerThread.quitSafely()
         synchronized(latestLock) {
+            reader.setOnImageAvailableListener(null, null)
+            runCatching { reader.close() }
             latestBitmap?.recycle()
             latestBitmap = null
         }
+        readerThread.quitSafely()
+        runCatching { readerThread.join(1000) }
     }
 }

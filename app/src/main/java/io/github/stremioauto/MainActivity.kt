@@ -150,11 +150,8 @@ class MainActivity : Activity() {
     }
 
     private fun onStreamSelected(request: PlayRequest) {
-        val startedImmediately = CarLink.playInCar(this, request)
+        CarLink.playInCar(this, request)
         remoteBar.refreshNow()
-        if (!startedImmediately) {
-            Toast.makeText(this, R.string.open_car_to_play, Toast.LENGTH_LONG).show()
-        }
     }
 
     override fun onResume() {

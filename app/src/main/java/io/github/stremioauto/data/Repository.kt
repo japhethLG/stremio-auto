@@ -105,7 +105,7 @@ class Repository(
         val extras = if (skip > 0) listOf("skip" to skip.toString()) else emptyList()
         val url = AddonClient.catalogUrl(catalog.addon, catalog.catalog.type, catalog.catalog.id, extras)
         val body = getText(http, url)
-        val metas = stremioJson.decodeFromString<CatalogResponse>(body).metas
+        val metas = stremioJson.decodeFromString<CatalogResponse>(body).parsedMetas()
         catalogCache[cacheKey] = metas
         return metas
     }
@@ -118,7 +118,7 @@ class Repository(
             async(Dispatchers.IO) {
                 val metas = runCatching {
                     val url = AddonClient.catalogUrl(cat.addon, cat.catalog.type, cat.catalog.id, listOf("search" to q))
-                    stremioJson.decodeFromString<CatalogResponse>(getText(streamHttp, url)).metas
+                    stremioJson.decodeFromString<CatalogResponse>(getText(streamHttp, url)).parsedMetas()
                 }.getOrDefault(emptyList())
                 if (metas.isEmpty()) null else SearchGroup(cat, metas)
             }
@@ -153,7 +153,7 @@ class Repository(
                 val items = runCatching {
                     val url = AddonClient.streamUrl(addon, type, videoId)
                     val body = getText(streamHttp, url)
-                    stremioJson.decodeFromString<StreamResponseRaw>(body).streams
+                    stremioJson.decodeFromString<StreamResponseRaw>(body).parsedObjects()
                         .map(StreamItem::fromJsonObject)
                         .filter { !it.isUnsupportedExternal && (!it.url.isNullOrBlank() || !it.infoHash.isNullOrBlank()) }
                 }.getOrDefault(emptyList())
@@ -169,7 +169,7 @@ class Repository(
                 runCatching {
                     val url = AddonClient.subtitlesUrl(addon, type, videoId)
                     val body = getText(streamHttp, url)
-                    stremioJson.decodeFromString<SubtitlesResponse>(body).subtitles
+                    stremioJson.decodeFromString<SubtitlesResponse>(body).parsedSubtitles()
                         .filter { it.url.isNotBlank() }
                         .map { it.copy(addonName = addon.manifest.name) }
                 }.getOrDefault(emptyList())

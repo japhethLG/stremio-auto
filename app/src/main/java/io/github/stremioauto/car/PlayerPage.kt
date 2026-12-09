@@ -34,11 +34,13 @@ import io.github.stremioauto.player.Gestures
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.roundedBg
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -317,8 +319,17 @@ class PlayerPage(
         onStateForTemplatesChanged()
 
         loadJob = scope.launch {
-            val subs = runCatching { app.repository.subtitles(request.type, request.videoId) }.getOrDefault(emptyList())
-            player.play(request, subs)
+            val subs = try {
+                app.repository.subtitles(request.type, request.videoId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            ensureActive()
+            if (currentRequest === request) {
+                player.play(request, subs)
+            }
         }
     }
 
@@ -434,7 +445,13 @@ class PlayerPage(
     }
 
     private suspend fun resolveNextEpisodeRequest(current: PlayRequest, nextEp: SeriesVideoRef): PlayRequest? {
-        val groups = runCatching { app.repository.streams(current.type, nextEp.videoId) }.getOrDefault(emptyList())
+        val groups = try {
+            app.repository.streams(current.type, nextEp.videoId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
         val currentBinge = StreamItem.fromRawJson(current.streamJson)?.behaviorHints?.bingeGroup
         val picked = StreamResolver.pickNextStream(groups, currentBinge, current.addonId) ?: return null
         val (addonGroup, stream) = picked

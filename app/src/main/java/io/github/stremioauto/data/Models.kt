@@ -46,12 +46,12 @@ data class Manifest(
                 ResourceDescriptor(name = name, types = types.ifEmpty { null }, idPrefixes = idPrefixes)
             }
             is JsonObject -> {
-                val name = el["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val name = (el["name"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                 val resTypes = el["types"]?.let { t ->
-                    (t as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    (t as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 } ?: types.ifEmpty { null }
                 val resPrefixes = if (el.containsKey("idPrefixes")) {
-                    (el["idPrefixes"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    (el["idPrefixes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 } else {
                     idPrefixes
                 }
@@ -117,8 +117,12 @@ data class CatalogRef(
 
 @Serializable
 data class CatalogResponse(
-    val metas: List<MetaPreview> = emptyList(),
-)
+    val metas: List<JsonElement> = emptyList(),
+) {
+    fun parsedMetas(): List<MetaPreview> = metas.mapNotNull { el ->
+        runCatching { stremioJson.decodeFromJsonElement<MetaPreview>(el) }.getOrNull()
+    }
+}
 
 @Serializable
 data class MetaPreview(
@@ -146,11 +150,16 @@ data class MetaDetail(
     val logo: String? = null,
     val description: String? = null,
     val releaseInfo: String? = null,
+    val year: String? = null,
     val imdbRating: String? = null,
     val runtime: String? = null,
     val genres: List<String> = emptyList(),
+    val genre: List<String> = emptyList(),
     val videos: List<Video> = emptyList(),
 ) {
+    val allGenres: List<String> get() = genres.ifEmpty { genre }
+    val displayReleaseInfo: String?
+        get() = releaseInfo?.takeIf { it.isNotBlank() } ?: year?.takeIf { it.isNotBlank() }
     /** Distinct season numbers sorted ascending, with season 0 (Specials) always last. */
     fun seasons(): List<Int> = videos
         .map { it.seasonNumber }
@@ -182,11 +191,15 @@ data class Video(
     val released: String? = null,
     val thumbnail: String? = null,
     val overview: String? = null,
+    val description: String? = null,
 ) {
     val displayTitle: String
         get() = name?.takeIf { it.isNotBlank() }
             ?: title?.takeIf { it.isNotBlank() }
             ?: id
+
+    val displayOverview: String?
+        get() = overview?.takeIf { it.isNotBlank() } ?: description?.takeIf { it.isNotBlank() }
 
     val episodeNumber: Int get() = episode ?: number ?: 0
 
@@ -271,8 +284,10 @@ data class StreamItem(
 
 @Serializable
 data class StreamResponseRaw(
-    val streams: List<JsonObject> = emptyList(),
-)
+    val streams: List<JsonElement> = emptyList(),
+) {
+    fun parsedObjects(): List<JsonObject> = streams.mapNotNull { it as? JsonObject }
+}
 
 data class AddonStreams(
     val addon: AddonDescriptor,
@@ -282,15 +297,19 @@ data class AddonStreams(
 @Serializable
 data class SubtitleItem(
     val id: String = "",
-    val url: String,
+    val url: String = "",
     val lang: String = "",
     val addonName: String = "",
 )
 
 @Serializable
 data class SubtitlesResponse(
-    val subtitles: List<SubtitleItem> = emptyList(),
-)
+    val subtitles: List<JsonElement> = emptyList(),
+) {
+    fun parsedSubtitles(): List<SubtitleItem> = subtitles.mapNotNull { el ->
+        runCatching { stremioJson.decodeFromJsonElement<SubtitleItem>(el) }.getOrNull()
+    }
+}
 
 @Serializable
 data class LibraryState(

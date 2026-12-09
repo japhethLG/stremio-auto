@@ -30,6 +30,7 @@ class CarScreen(ctx: CarContext) : Screen(ctx), SurfaceCallback {
         ctx.getCarService(AppManager::class.java).setSurfaceCallback(this)
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
+                runCatching { carContext.getCarService(AppManager::class.java).setSurfaceCallback(null) }
                 host.release()
             }
         })
@@ -44,7 +45,8 @@ class CarScreen(ctx: CarContext) : Screen(ctx), SurfaceCallback {
     override fun onGetTemplate(): Template {
         val inPlayer = host.inPlayer
         val playing = host.isPlaying
-        val pin = SurfaceRules.stripsPinned(inPlayer, playing, carContext.carAppApiLevel)
+        val apiLevel = runCatching { carContext.carAppApiLevel }.getOrDefault(1)
+        val pin = SurfaceRules.stripsPinned(inPlayer, playing, apiLevel)
 
         val actionStrip = ActionStrip.Builder()
             .addActionMaybePinned(
