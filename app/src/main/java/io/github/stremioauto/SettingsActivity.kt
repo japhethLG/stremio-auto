@@ -385,7 +385,7 @@ class SettingsActivity : Activity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                emptyList()
+                app.settings.customAddons()
             }
             addonsListContainer.removeAllViews()
             if (addons.isEmpty()) {

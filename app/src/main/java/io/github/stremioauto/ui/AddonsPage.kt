@@ -179,7 +179,7 @@ class AddonsPage(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                emptyList()
+                navigator.app.settings.customAddons()
             }
             listContainer.removeAllViews()
             if (addons.isEmpty()) {

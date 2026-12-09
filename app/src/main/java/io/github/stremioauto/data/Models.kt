@@ -5,11 +5,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -22,12 +24,56 @@ val stremioJson: Json = Json {
     explicitNulls = false
 }
 
+internal fun JsonElement?.asCleanString(): String? {
+    val prim = this as? JsonPrimitive ?: return null
+    if (prim is JsonNull) return null
+    return prim.contentOrNull?.takeIf { it.isNotBlank() }
+}
+
+internal fun JsonElement?.asCleanInt(): Int? {
+    val prim = this as? JsonPrimitive ?: return null
+    if (prim is JsonNull) return null
+    prim.intOrNull?.let { return it }
+    prim.doubleOrNull?.let { d ->
+        if (d.isFinite() && d == d.toInt().toDouble()) return d.toInt()
+    }
+    val text = prim.contentOrNull?.trim() ?: return null
+    return text.toIntOrNull()
+}
+
+internal fun JsonElement?.asCleanBoolean(default: Boolean = false): Boolean {
+    val prim = this as? JsonPrimitive ?: return default
+    if (prim is JsonNull) return default
+    prim.booleanOrNull?.let { return it }
+    return when (prim.contentOrNull?.trim()?.lowercase()) {
+        "true", "1", "yes" -> true
+        "false", "0", "no" -> false
+        else -> default
+    }
+}
+
+internal fun JsonElement?.asStringList(): List<String> = when (this) {
+    is JsonArray -> mapNotNull { it.asCleanString() }
+    is JsonPrimitive -> listOfNotNull(this.asCleanString())
+    else -> emptyList()
+}
+
 @Serializable
 data class AddonDescriptor(
     val transportUrl: String,
     val manifest: Manifest,
     val flags: JsonObject? = null,
-)
+) {
+    companion object {
+        fun fromJsonObject(obj: JsonObject): AddonDescriptor? {
+            val url = obj["transportUrl"].asCleanString() ?: return null
+            val manifestObj = obj["manifest"] as? JsonObject ?: return null
+            val manifest = Manifest.fromJsonObject(manifestObj) ?: return null
+            val flags = obj["flags"] as? JsonObject
+            return AddonDescriptor(transportUrl = url, manifest = manifest, flags = flags)
+        }
+    }
+}
 
 @Serializable
 data class Manifest(
@@ -40,24 +86,57 @@ data class Manifest(
     val catalogs: List<CatalogDescriptor> = emptyList(),
     val idPrefixes: List<String>? = null,
 ) {
-    fun parsedResources(): List<ResourceDescriptor> = resources.mapNotNull { el ->
-        when (el) {
-            is JsonPrimitive -> el.contentOrNull?.let { name ->
-                ResourceDescriptor(name = name, types = types.ifEmpty { null }, idPrefixes = idPrefixes)
-            }
-            is JsonObject -> {
-                val name = (el["name"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-                val resTypes = el["types"]?.let { t ->
-                    (t as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                } ?: types.ifEmpty { null }
-                val resPrefixes = if (el.containsKey("idPrefixes")) {
-                    (el["idPrefixes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                } else {
-                    idPrefixes
+    fun parsedResources(): List<ResourceDescriptor> {
+        val manifestTypes = types.filter { it.isNotBlank() }.ifEmpty { null }
+        val manifestPrefixes = idPrefixes?.filter { it.isNotBlank() }?.ifEmpty { null }
+        return resources.mapNotNull { el ->
+            when (el) {
+                is JsonPrimitive -> el.asCleanString()?.let { name ->
+                    ResourceDescriptor(name = name, types = manifestTypes, idPrefixes = manifestPrefixes)
                 }
-                ResourceDescriptor(name = name, types = resTypes, idPrefixes = resPrefixes)
+                is JsonObject -> {
+                    val name = el["name"].asCleanString() ?: return@mapNotNull null
+                    val resTypes = el["types"].asStringList().ifEmpty { null } ?: manifestTypes
+                    val resPrefixes = if (el.containsKey("idPrefixes")) {
+                        val raw = el["idPrefixes"]
+                        if (raw is JsonNull) null else raw.asStringList().ifEmpty { null }
+                    } else {
+                        manifestPrefixes
+                    }
+                    ResourceDescriptor(name = name, types = resTypes, idPrefixes = resPrefixes)
+                }
+                else -> null
             }
-            else -> null
+        }
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JsonObject): Manifest? {
+            val id = obj["id"].asCleanString() ?: return null
+            val name = obj["name"].asCleanString() ?: return null
+            val version = obj["version"].asCleanString().orEmpty()
+            val description = obj["description"].asCleanString().orEmpty()
+            val resources = (obj["resources"] as? JsonArray)?.toList().orEmpty()
+            val types = obj["types"].asStringList()
+            val catalogs = (obj["catalogs"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.let(CatalogDescriptor::fromJsonObject) }
+                .orEmpty()
+            val idPrefixes = if (obj.containsKey("idPrefixes")) {
+                val raw = obj["idPrefixes"]
+                if (raw is JsonNull) null else raw.asStringList().ifEmpty { null }
+            } else {
+                null
+            }
+            return Manifest(
+                id = id,
+                version = version,
+                name = name,
+                description = description,
+                resources = resources,
+                types = types,
+                catalogs = catalogs,
+                idPrefixes = idPrefixes,
+            )
         }
     }
 }
@@ -73,7 +152,16 @@ data class CatalogExtra(
     val name: String,
     val isRequired: Boolean = false,
     val options: List<String>? = null,
-)
+) {
+    companion object {
+        fun fromJsonObject(obj: JsonObject): CatalogExtra? {
+            val name = obj["name"].asCleanString() ?: return null
+            val required = obj["isRequired"].asCleanBoolean(false)
+            val opts = obj["options"].asStringList().ifEmpty { null }
+            return CatalogExtra(name = name, isRequired = required, options = opts)
+        }
+    }
+}
 
 @Serializable
 data class CatalogDescriptor(
@@ -83,6 +171,7 @@ data class CatalogDescriptor(
     val extra: List<CatalogExtra>? = null,
     val extraRequired: List<String>? = null,
     val extraSupported: List<String>? = null,
+    val genres: List<String>? = null,
 ) {
     fun requiredExtras(): Set<String> {
         val fromExtra = extra?.filter { it.isRequired }?.map { it.name }.orEmpty()
@@ -102,11 +191,35 @@ data class CatalogDescriptor(
 
     fun genreOptions(): List<String> =
         extra?.firstOrNull { it.name.equals("genre", ignoreCase = true) }?.options.orEmpty()
+            .ifEmpty { genres.orEmpty() }
 
     fun displayTitle(): String {
         val base = name?.takeIf { it.isNotBlank() } ?: id
         val prettyType = type.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
         return "$base · $prettyType"
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JsonObject): CatalogDescriptor? {
+            val type = obj["type"].asCleanString() ?: return null
+            val id = obj["id"].asCleanString() ?: return null
+            val name = obj["name"].asCleanString()
+            val extra = (obj["extra"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.let(CatalogExtra::fromJsonObject) }
+                ?.ifEmpty { null }
+            val extraRequired = obj["extraRequired"].asStringList().ifEmpty { null }
+            val extraSupported = obj["extraSupported"].asStringList().ifEmpty { null }
+            val genres = obj["genres"].asStringList().ifEmpty { null }
+            return CatalogDescriptor(
+                type = type,
+                id = id,
+                name = name,
+                extra = extra,
+                extraRequired = extraRequired,
+                extraSupported = extraSupported,
+                genres = genres,
+            )
+        }
     }
 }
 
@@ -123,7 +236,8 @@ data class CatalogResponse(
     val metas: List<JsonElement> = emptyList(),
 ) {
     fun parsedMetas(): List<MetaPreview> = metas.mapNotNull { el ->
-        runCatching { stremioJson.decodeFromJsonElement<MetaPreview>(el) }.getOrNull()
+        (el as? JsonObject)?.let(MetaPreview::fromJsonObject)
+            ?: runCatching { stremioJson.decodeFromJsonElement<MetaPreview>(el) }.getOrNull()
     }
 }
 
@@ -136,6 +250,27 @@ data class MetaPreview(
     val posterShape: String? = null,
     val releaseInfo: String? = null,
     val imdbRating: String? = null,
+) {
+    companion object {
+        fun fromJsonObject(obj: JsonObject): MetaPreview? {
+            val id = obj["id"].asCleanString() ?: return null
+            val type = obj["type"].asCleanString() ?: return null
+            return MetaPreview(
+                id = id,
+                type = type,
+                name = obj["name"].asCleanString().orEmpty(),
+                poster = obj["poster"].asCleanString(),
+                posterShape = obj["posterShape"].asCleanString(),
+                releaseInfo = obj["releaseInfo"].asCleanString() ?: obj["year"].asCleanString(),
+                imdbRating = obj["imdbRating"].asCleanString(),
+            )
+        }
+    }
+}
+
+@Serializable
+data class MetaBehaviorHints(
+    val defaultVideoId: String? = null,
 )
 
 @Serializable
@@ -164,10 +299,41 @@ data class MetaDetail(
     val country: String? = null,
     val awards: String? = null,
     val videos: List<Video> = emptyList(),
+    @SerialName("imdb_id") val imdbId: String? = null,
+    val behaviorHints: MetaBehaviorHints? = null,
 ) {
     val allGenres: List<String> get() = genres.ifEmpty { genre }
     val displayReleaseInfo: String?
         get() = releaseInfo?.takeIf { it.isNotBlank() } ?: year?.takeIf { it.isNotBlank() }
+
+    /** Movies with 0 or 1 video entry open directly via Watch; series/multi-video titles show Seasons/Episodes. */
+    fun hasSeriesEpisodes(): Boolean =
+        videos.size > 1 || (videos.size == 1 && !type.equals("movie", ignoreCase = true))
+
+    /** Primary videoId used for stream lookup (resolving defaultVideoId / imdb_id for movies when available). */
+    fun streamVideoId(selectedVideo: Video? = null): String {
+        if (selectedVideo != null) return selectedVideo.id
+        behaviorHints?.defaultVideoId?.takeIf { it.isNotBlank() }?.let { return it }
+        imdbId?.takeIf { it.isNotBlank() && !id.startsWith("tt") }?.let { return it }
+        return id
+    }
+
+    /** Alternate IMDb-prefixed video IDs when primaryVideoId uses a non-IMDb prefix (e.g. tmdb:603 -> tt0133093). */
+    fun fallbackStreamVideoIds(primaryVideoId: String): List<String> {
+        if (primaryVideoId.startsWith("tt")) return emptyList()
+        val alts = mutableListOf<String>()
+        val imdb = imdbId?.takeIf { it.startsWith("tt") }
+        if (imdb != null) {
+            if (primaryVideoId == id) {
+                alts.add(imdb)
+            } else if (primaryVideoId.startsWith("$id:")) {
+                alts.add(imdb + primaryVideoId.removePrefix(id))
+            }
+        }
+        behaviorHints?.defaultVideoId?.takeIf { it.isNotBlank() && it != primaryVideoId }?.let { alts.add(it) }
+        return alts.distinct()
+    }
+
     /** Distinct season numbers sorted ascending, with season 0 (Specials) always last. */
     fun seasons(): List<Int> = videos
         .map { it.seasonNumber }
@@ -185,6 +351,48 @@ data class MetaDetail(
         val idx = ordered.indexOfFirst { it.id == videoId }
         if (idx < 0 || idx + 1 >= ordered.size) return null
         return ordered[idx + 1]
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JsonObject): MetaDetail? {
+            val id = obj["id"].asCleanString() ?: return null
+            val type = obj["type"].asCleanString() ?: return null
+            val videos = (obj["videos"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.let(Video::fromJsonObject) }
+                .orEmpty()
+            val hints = (obj["behaviorHints"] as? JsonObject)?.let { bh ->
+                MetaBehaviorHints(defaultVideoId = bh["defaultVideoId"].asCleanString())
+            }
+            return MetaDetail(
+                id = id,
+                type = type,
+                name = obj["name"].asCleanString().orEmpty(),
+                poster = obj["poster"].asCleanString(),
+                background = obj["background"].asCleanString(),
+                logo = obj["logo"].asCleanString(),
+                description = obj["description"].asCleanString(),
+                releaseInfo = obj["releaseInfo"].asCleanString(),
+                year = obj["year"].asCleanString(),
+                imdbRating = obj["imdbRating"].asCleanString(),
+                runtime = obj["runtime"].asCleanString(),
+                genres = obj["genres"].asStringList(),
+                genre = obj["genre"].asStringList(),
+                cast = obj["cast"].asStringList(),
+                director = obj["director"].asStringList(),
+                writer = obj["writer"].asStringList(),
+                country = obj["country"].asCleanString(),
+                awards = obj["awards"].asCleanString(),
+                videos = videos,
+                imdbId = obj["imdb_id"].asCleanString(),
+                behaviorHints = hints,
+            )
+        }
+
+        fun parseResponse(body: String): MetaDetail? {
+            val root = stremioJson.parseToJsonElement(body) as? JsonObject ?: return null
+            val metaObj = root["meta"] as? JsonObject ?: return null
+            return fromJsonObject(metaObj)
+        }
     }
 }
 
@@ -221,6 +429,24 @@ data class Video(
     fun fullLabel(): String {
         val code = shortCode()
         return if (displayTitle != id && displayTitle.isNotBlank()) "$code · $displayTitle" else code
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JsonObject): Video? {
+            val id = obj["id"].asCleanString() ?: return null
+            return Video(
+                id = id,
+                name = obj["name"].asCleanString(),
+                title = obj["title"].asCleanString(),
+                season = obj["season"].asCleanInt(),
+                episode = obj["episode"].asCleanInt(),
+                number = obj["number"].asCleanInt(),
+                released = obj["released"].asCleanString(),
+                thumbnail = obj["thumbnail"].asCleanString(),
+                overview = obj["overview"].asCleanString(),
+                description = obj["description"].asCleanString(),
+            )
+        }
     }
 }
 
@@ -264,19 +490,36 @@ data class StreamItem(
     fun rawJsonString(): String = raw.toString()
 
     companion object {
-        fun fromJsonObject(obj: JsonObject): StreamItem {
-            fun str(key: String): String? = (obj[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-            val hints = obj["behaviorHints"]?.let {
-                runCatching { stremioJson.decodeFromJsonElement<BehaviorHints>(it) }.getOrNull()
+        private fun parseBehaviorHints(el: JsonElement?): BehaviorHints? {
+            val obj = el as? JsonObject ?: return null
+            val proxy = (obj["proxyHeaders"] as? JsonObject)?.let { ph ->
+                val reqMap = (ph["request"] as? JsonObject)?.entries
+                    ?.mapNotNull { (k, v) -> v.asCleanString()?.let { k to it } }
+                    ?.toMap()
+                    ?.ifEmpty { null }
+                val respMap = (ph["response"] as? JsonObject)?.entries
+                    ?.mapNotNull { (k, v) -> v.asCleanString()?.let { k to it } }
+                    ?.toMap()
+                    ?.ifEmpty { null }
+                if (reqMap != null || respMap != null) ProxyHeaders(request = reqMap, response = respMap) else null
             }
-            val srcs = (obj["sources"] as? JsonArray)?.mapNotNull {
-                (it as? JsonPrimitive)?.contentOrNull
-            }.orEmpty()
+            return BehaviorHints(
+                bingeGroup = obj["bingeGroup"].asCleanString(),
+                notWebReady = obj["notWebReady"].asCleanBoolean(false),
+                filename = obj["filename"].asCleanString(),
+                proxyHeaders = proxy,
+            )
+        }
+
+        fun fromJsonObject(obj: JsonObject): StreamItem {
+            fun str(key: String): String? = obj[key].asCleanString()
+            val hints = parseBehaviorHints(obj["behaviorHints"])
+            val srcs = obj["sources"].asStringList()
             return StreamItem(
                 raw = obj,
                 url = str("url"),
                 infoHash = str("infoHash"),
-                fileIdx = (obj["fileIdx"] as? JsonPrimitive)?.intOrNull,
+                fileIdx = obj["fileIdx"].asCleanInt(),
                 sources = srcs,
                 ytId = str("ytId"),
                 externalUrl = str("externalUrl"),
@@ -311,14 +554,27 @@ data class SubtitleItem(
     val url: String = "",
     val lang: String = "",
     val addonName: String = "",
-)
+) {
+    companion object {
+        fun fromJsonObject(obj: JsonObject): SubtitleItem? {
+            val url = obj["url"].asCleanString() ?: return null
+            return SubtitleItem(
+                id = obj["id"].asCleanString().orEmpty(),
+                url = url,
+                lang = obj["lang"].asCleanString().orEmpty(),
+                addonName = obj["addonName"].asCleanString().orEmpty(),
+            )
+        }
+    }
+}
 
 @Serializable
 data class SubtitlesResponse(
     val subtitles: List<JsonElement> = emptyList(),
 ) {
     fun parsedSubtitles(): List<SubtitleItem> = subtitles.mapNotNull { el ->
-        runCatching { stremioJson.decodeFromJsonElement<SubtitleItem>(el) }.getOrNull()
+        (el as? JsonObject)?.let(SubtitleItem::fromJsonObject)
+            ?: runCatching { stremioJson.decodeFromJsonElement<SubtitleItem>(el) }.getOrNull()
     }
 }
 

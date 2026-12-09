@@ -255,7 +255,7 @@ class DetailPage(
     override fun onShown() {
         val m = detail ?: return
         updateLibraryButton(repo.isInLibrary(m.id))
-        if (m.videos.isEmpty()) {
+        if (!m.hasSeriesEpisodes()) {
             updateWatchLabel()
             updateWatchedButton(repo.progress.isVideoWatched(m.id))
         } else {
@@ -277,9 +277,21 @@ class DetailPage(
                 throw e
             } catch (t: Throwable) {
                 loadingOverlay.visibility = View.GONE
-                errorHolder.removeAllViews()
-                errorHolder.addView(makeErrorView(ctx, config, t.message ?: "Failed to load details") { load() })
-                errorHolder.visibility = View.VISIBLE
+                if (type.equals("movie", ignoreCase = true)) {
+                    val fallback = MetaDetail(
+                        id = metaId,
+                        type = type,
+                        name = initialName.ifBlank { metaId },
+                        poster = initialPoster,
+                        description = "Full metadata unavailable (${t.message ?: "network error"}). You can still browse streams.",
+                    )
+                    detail = fallback
+                    bindDetail(fallback)
+                } else {
+                    errorHolder.removeAllViews()
+                    errorHolder.addView(makeErrorView(ctx, config, t.message ?: "Failed to load details") { load() })
+                    errorHolder.visibility = View.VISIBLE
+                }
             }
         }
     }
@@ -344,7 +356,7 @@ class DetailPage(
         libraryButton.visibility = View.VISIBLE
         updateLibraryButton(repo.isInLibrary(m.id))
 
-        if (m.videos.isEmpty()) {
+        if (!m.hasSeriesEpisodes()) {
             watchButton.visibility = View.VISIBLE
             watchedButton.visibility = View.VISIBLE
             updateWatchLabel()

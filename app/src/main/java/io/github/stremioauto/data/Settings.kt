@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import io.github.stremioauto.BuildConfig
 import io.github.stremioauto.server.BuiltInServerController
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import java.util.Locale
 
 enum class VideoAspect(val key: String, val label: String) {
@@ -100,8 +102,28 @@ class Settings(private val prefs: SharedPreferences) {
 
     fun customAddons(): List<AddonDescriptor> {
         val raw = prefs.getString(KEY_CUSTOM_ADDONS, null) ?: return emptyList()
-        return runCatching { stremioJson.decodeFromString<List<AddonDescriptor>>(raw) }.getOrDefault(emptyList())
+        return parseAddonList(raw)
     }
+
+    fun cachedAccountAddons(authKey: String?): List<AddonDescriptor>? {
+        val savedAuth = prefs.getString(KEY_CACHED_ACCOUNT_AUTH, "") ?: ""
+        val expectedAuth = authKey.orEmpty()
+        if (savedAuth != expectedAuth) return null
+        val raw = prefs.getString(KEY_CACHED_ACCOUNT_ADDONS, null) ?: return null
+        return parseAddonList(raw).takeIf { it.isNotEmpty() }
+    }
+
+    fun saveCachedAccountAddons(addons: List<AddonDescriptor>, authKey: String?) {
+        prefs.edit()
+            .putString(KEY_CACHED_ACCOUNT_AUTH, authKey.orEmpty())
+            .putString(KEY_CACHED_ACCOUNT_ADDONS, stremioJson.encodeToString(addons))
+            .apply()
+    }
+
+    private fun parseAddonList(raw: String): List<AddonDescriptor> = runCatching {
+        val arr = stremioJson.parseToJsonElement(raw) as? JsonArray ?: return emptyList()
+        arr.mapNotNull { (it as? JsonObject)?.let(AddonDescriptor::fromJsonObject) }
+    }.getOrDefault(emptyList())
 
     fun addCustomAddon(addon: AddonDescriptor) {
         val updated = customAddons().filterNot { it.transportUrl == addon.transportUrl } + addon
@@ -130,6 +152,8 @@ class Settings(private val prefs: SharedPreferences) {
         prefs.edit()
             .remove(KEY_CUSTOM_ADDONS)
             .remove(KEY_REMOVED_ADDONS)
+            .remove(KEY_CACHED_ACCOUNT_ADDONS)
+            .remove(KEY_CACHED_ACCOUNT_AUTH)
             .apply()
     }
 
@@ -194,6 +218,8 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_TORRENT_WARNED = "torrent_server_warned"
         const val KEY_CUSTOM_ADDONS = "custom_addons"
         const val KEY_REMOVED_ADDONS = "removed_addons"
+        const val KEY_CACHED_ACCOUNT_ADDONS = "cached_account_addons"
+        const val KEY_CACHED_ACCOUNT_AUTH = "cached_account_addons_auth"
         const val KEY_LOCAL_LIBRARY = "local_library_json"
         const val KEY_REMOVED_LIBRARY = "removed_library_ids"
         const val KEY_LAST_PLAY_REQUEST = "last_play_request"

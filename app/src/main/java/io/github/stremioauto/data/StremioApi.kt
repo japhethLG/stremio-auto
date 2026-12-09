@@ -101,7 +101,8 @@ class StremioApi(
         val result = postApi("addonCollectionGet", body) as? JsonObject ?: return emptyList()
         val addonsEl = result["addons"] as? JsonArray ?: return emptyList()
         return addonsEl.mapNotNull { el ->
-            runCatching { stremioJson.decodeFromJsonElement<AddonDescriptor>(el) }.getOrNull()
+            (el as? JsonObject)?.let(AddonDescriptor::fromJsonObject)
+                ?: runCatching { stremioJson.decodeFromJsonElement<AddonDescriptor>(el) }.getOrNull()
         }
     }
 
@@ -134,8 +135,17 @@ class StremioApi(
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code} loading manifest", resp.code)
             val text = resp.body?.string().orEmpty()
-            val manifest = runCatching { stremioJson.decodeFromString<Manifest>(text) }
-                .getOrElse { throw ApiException("Invalid addon manifest: ${it.message}") }
+            val contentType = resp.header("Content-Type").orEmpty()
+            if (contentType.contains("html", ignoreCase = true) || text.trimStart().startsWith("<")) {
+                throw ApiException("Addon returned HTML instead of JSON (possibly blocked by Cloudflare or ISP)", resp.code)
+            }
+            val manifest = runCatching {
+                val obj = stremioJson.parseToJsonElement(text).jsonObject
+                Manifest.fromJsonObject(obj) ?: throw ApiException("Addon manifest is missing id or name")
+            }.getOrElse {
+                if (it is ApiException) throw it
+                throw ApiException("Invalid addon manifest: ${it.message}")
+            }
             if (manifest.id.isBlank() || manifest.name.isBlank()) {
                 throw ApiException("Addon manifest is missing id or name")
             }
@@ -161,11 +171,16 @@ class StremioApi(
                 trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
                 else -> "https://$trimmed"
             }
-            return if (withScheme.endsWith("/manifest.json", ignoreCase = true)) {
-                withScheme
-            } else {
-                withScheme.trimEnd('/') + "/manifest.json"
+            val withoutFrag = withScheme.substringBefore('#')
+            val qIdx = withoutFrag.indexOf('?')
+            val rawPath = (if (qIdx >= 0) withoutFrag.substring(0, qIdx) else withoutFrag).trimEnd('/')
+            val querySuffix = if (qIdx >= 0 && qIdx + 1 < withoutFrag.length) "?" + withoutFrag.substring(qIdx + 1) else ""
+            val cleanPath = when {
+                rawPath.endsWith("/manifest.json", ignoreCase = true) -> rawPath
+                rawPath.endsWith("/configure", ignoreCase = true) -> rawPath.dropLast("/configure".length) + "/manifest.json"
+                else -> "$rawPath/manifest.json"
             }
+            return cleanPath + querySuffix
         }
     }
 }

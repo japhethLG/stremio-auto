@@ -44,7 +44,8 @@ class StreamsPage(
     private val repo = navigator.app.repository
     private val imageLoader = navigator.app.imageLoader
 
-    private val videoId: String = video?.id ?: meta.id
+    private val videoId: String = meta.streamVideoId(video)
+    private val alternateVideoIds: List<String> = meta.fallbackStreamVideoIds(videoId)
     private val episodeLabel: String? = video?.fullLabel()
 
     private sealed class Row {
@@ -68,6 +69,8 @@ class StreamsPage(
     private var serverReachable: Boolean = true
     private var filterTabs: List<AddonFilterTab> = emptyList()
     private var selectedAddonFilter: String = FILTER_ALL
+    private var lastErrors: List<Pair<String, String>> = emptyList()
+    private var queriedAddonCount: Int = 0
     private val rows = mutableListOf<Row>()
     private var job: Job? = null
 
@@ -164,45 +167,97 @@ class StreamsPage(
         load()
     }
 
+    override fun onShown() {
+        if (loadedGroups.isEmpty() && job?.isActive != true) {
+            load()
+        }
+    }
+
+    private fun updateHeaderSummary(groups: List<AddonStreams>, pendingCount: Int) {
+        val totalCount = groups.sumOf { it.streams.size }
+        if (totalCount > 0) {
+            val base = if (totalCount == 1) "1 stream" else "$totalCount streams"
+            countBadge.text = if (pendingCount > 0) "$base · checking…" else base
+            countBadge.visibility = View.VISIBLE
+        } else {
+            countBadge.visibility = View.GONE
+        }
+
+        if (groups.size >= 2) {
+            filterTabs = listOf(AddonFilterTab(FILTER_ALL, "All ($totalCount)")) +
+                groups.map { g -> AddonFilterTab(g.addon.manifest.id, "${g.addon.manifest.name} (${g.streams.size})") }
+            if (selectedAddonFilter != FILTER_ALL && filterTabs.none { it.id == selectedAddonFilter }) {
+                selectedAddonFilter = FILTER_ALL
+            }
+            addonFiltersView.visibility = View.VISIBLE
+            filterAdapter.notifyDataSetChanged()
+        } else {
+            filterTabs = emptyList()
+            selectedAddonFilter = FILTER_ALL
+            addonFiltersView.visibility = View.GONE
+        }
+    }
+
     private fun load() {
         job?.cancel()
+        loadedGroups = emptyList()
+        lastErrors = emptyList()
+        queriedAddonCount = 0
+        serverReachable = true
+        selectedAddonFilter = FILTER_ALL
         loadingOverlay.visibility = View.VISIBLE
         listView.visibility = View.GONE
         emptyText.visibility = View.GONE
         errorHolder.visibility = View.GONE
 
         job = scope.launch {
+            var serverCheckStarted = false
+            var serverCheckJob: Job? = null
             try {
-                val groups = repo.streams(meta.type, videoId)
-                val hasTorrents = groups.any { g -> g.streams.any { it.isTorrent } }
-                val serverOk = if (hasTorrents) repo.isStreamingServerReachable() else true
-
-                loadedGroups = groups
-                serverReachable = serverOk
-                selectedAddonFilter = FILTER_ALL
-
-                val totalCount = groups.sumOf { it.streams.size }
-                if (totalCount > 0) {
-                    countBadge.text = if (totalCount == 1) "1 stream" else "$totalCount streams"
-                    countBadge.visibility = View.VISIBLE
-                } else {
-                    countBadge.visibility = View.GONE
+                val finalResult = repo.streamsProgressive(meta.type, videoId, alternateVideoIds) { partial ->
+                    queriedAddonCount = partial.queriedAddonCount
+                    lastErrors = partial.errors
+                    val hasTorrents = partial.groups.any { g -> g.streams.any { it.isTorrent } }
+                    if (hasTorrents && !serverCheckStarted) {
+                        serverCheckStarted = true
+                        serverCheckJob = scope.launch {
+                            serverReachable = repo.isStreamingServerReachable()
+                            if (loadedGroups.isNotEmpty()) {
+                                rebuildRows(resetScroll = false)
+                            }
+                        }
+                    }
+                    if (partial.groups.isNotEmpty()) {
+                        val isFirst = loadedGroups.isEmpty()
+                        loadedGroups = partial.groups
+                        updateHeaderSummary(loadedGroups, partial.pendingAddonCount)
+                        rebuildRows(resetScroll = isFirst)
+                        loadingOverlay.visibility = View.GONE
+                        emptyText.visibility = View.GONE
+                        errorHolder.visibility = View.GONE
+                        listView.visibility = View.VISIBLE
+                    }
                 }
 
-                if (groups.size >= 2) {
-                    filterTabs = listOf(AddonFilterTab(FILTER_ALL, "All ($totalCount)")) +
-                        groups.map { g -> AddonFilterTab(g.addon.manifest.id, "${g.addon.manifest.name} (${g.streams.size})") }
-                    addonFiltersView.visibility = View.VISIBLE
-                    filterAdapter.notifyDataSetChanged()
-                } else {
-                    filterTabs = emptyList()
-                    addonFiltersView.visibility = View.GONE
-                }
+                serverCheckJob?.join()
+                queriedAddonCount = finalResult.queriedAddonCount
+                lastErrors = finalResult.errors
+                loadedGroups = finalResult.groups
+                updateHeaderSummary(loadedGroups, pendingCount = 0)
+                rebuildRows(resetScroll = false)
 
-                rebuildRows()
                 loadingOverlay.visibility = View.GONE
                 if (rows.isEmpty()) {
-                    emptyText.visibility = View.VISIBLE
+                    val message = when {
+                        queriedAddonCount == 0 ->
+                            "No stream addons installed for this title.\nInstall an addon (e.g. Torrentio) in the Addons tab."
+                        lastErrors.isNotEmpty() ->
+                            "No streams found.\n" + lastErrors.joinToString("\n") { (name, err) -> "$name: $err" }
+                        else -> "No streams found for this title"
+                    }
+                    errorHolder.removeAllViews()
+                    errorHolder.addView(makeErrorView(ctx, config, message) { load() })
+                    errorHolder.visibility = View.VISIBLE
                 } else {
                     listView.visibility = View.VISIBLE
                 }
@@ -217,7 +272,7 @@ class StreamsPage(
         }
     }
 
-    private fun rebuildRows() {
+    private fun rebuildRows(resetScroll: Boolean = true) {
         rows.clear()
         if (selectedAddonFilter == FILTER_ALL) {
             val remembered = repo.progress.get(videoId)
@@ -259,7 +314,7 @@ class StreamsPage(
             }
         }
         adapter.notifyDataSetChanged()
-        listView.scrollToPosition(0)
+        if (resetScroll) listView.scrollToPosition(0)
     }
 
     private fun pickStream(entry: Row.Entry) {

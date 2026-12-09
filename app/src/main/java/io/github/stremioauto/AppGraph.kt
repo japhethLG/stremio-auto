@@ -8,6 +8,7 @@ import io.github.stremioauto.data.Repository
 import io.github.stremioauto.data.Settings
 import io.github.stremioauto.data.StremioApi
 import io.github.stremioauto.server.BuiltInServerController
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -16,18 +17,53 @@ import java.util.concurrent.TimeUnit
  * Coil inside a Car Presentation uses this ImageLoader directly without tying to an Activity lifecycle.
  */
 object AppGraph {
+    const val BROWSER_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
     @Volatile private var instance: Container? = null
+
+    fun createApiHttpClient(
+        connectTimeoutSec: Long = 15L,
+        readTimeoutSec: Long = 20L,
+    ): OkHttpClient {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 12
+        }
+        return OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val orig = chain.request()
+                val builder = orig.newBuilder()
+                if (orig.header("User-Agent") == null) {
+                    builder.header("User-Agent", BROWSER_USER_AGENT)
+                }
+                if (orig.header("Accept") == null) {
+                    builder.header("Accept", "application/json, text/plain, */*")
+                }
+                if (orig.header("Accept-Language") == null) {
+                    builder.header("Accept-Language", "en-US,en;q=0.9")
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
+    }
 
     class Container(appContext: Context) {
         val context: Context = appContext.applicationContext
-        val http: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+        val http: OkHttpClient = createApiHttpClient()
+        private val imageHttp: OkHttpClient = http.newBuilder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 6
+            })
             .build()
         val imageLoader: ImageLoader = ImageLoader.Builder(context)
-            .okHttpClient(http)
+            .okHttpClient(imageHttp)
             .allowHardware(false)
             .crossfade(false)
             .build()
