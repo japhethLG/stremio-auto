@@ -376,6 +376,8 @@ class MainActivity : Activity() {
 
     /** Asks GitHub for a newer release (Updates: at most every few hours) and shows it in the banner. */
     private fun checkForUpdate() {
+        // Debug builds are another package (.debug): a release would install beside them, not over them.
+        if (BuildConfig.DEBUG) return
         scope.launch {
             val offer = Updates.check(app)
             if (offer?.versionCode != updateOffer?.versionCode) {
