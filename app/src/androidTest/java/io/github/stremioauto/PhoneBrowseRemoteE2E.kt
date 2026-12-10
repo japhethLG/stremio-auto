@@ -1,7 +1,8 @@
 package io.github.stremioauto
 
 import android.view.View
-import android.widget.Button
+import android.view.inputmethod.EditorInfo
+import androidx.recyclerview.widget.RecyclerView
 import android.widget.EditText
 import android.widget.TextView
 import androidx.media3.common.Player
@@ -45,11 +46,13 @@ class PhoneBrowseRemoteE2E {
             }
             scenario.onActivity { act ->
                 val root = act.window.decorView
-                (E2E.findByTag(root, "phone:search_input") as EditText).setText("fake")
-                (E2E.findByTag(root, "phone:search_btn") as Button).performClick()
+                val input = E2E.findByTag(root, "phone:search_input") as EditText
+                input.setText("fake")
+                // Typing swaps the search icon for a clear button, as in Stremio: submit from the keyboard.
+                input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
             }
 
-            // 2. Results -> click Fake Movie 1 -> Detail -> Watch -> Streams -> tap Direct MP4
+            // 2. Results -> click Fake Movie 1 -> Detail, which lists its streams -> tap Direct MP4
             E2E.waitUntil(desc = "search result Fake Movie 1", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
@@ -61,27 +64,33 @@ class PhoneBrowseRemoteE2E {
                 E2E.findByTag(act.window.decorView, "poster:${FakeStremio.MOVIE_ID}")!!.performClick()
             }
 
-            E2E.waitUntil(desc = "detail Watch button", onMain = false) {
+            E2E.waitUntil(desc = "detail page with its meta", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
-                    ok = E2E.findByTag(act.window.decorView, "detail:watch") != null
+                    ok = E2E.findByTag(act.window.decorView, "detail:library") != null
                 }
                 ok
             }
+            Thread.sleep(400)
             E2E.phoneShot("phone-detail")
-            scenario.onActivity { act ->
-                E2E.findByTag(act.window.decorView, "detail:watch")!!.performClick()
-            }
 
-            E2E.waitUntil(desc = "stream:0 visible on phone", onMain = false) {
+            // The streams follow the description; scroll the page down to them.
+            E2E.waitUntil(desc = "stream:0 on the phone detail page", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
-                    val list = E2E.findByTag(act.window.decorView, "streams:list")
+                    val list = E2E.findByTag(act.window.decorView, "detail:scroll") as? RecyclerView
+                    val count = list?.adapter?.itemCount ?: 0
+                    // Rows: header, addon tabs, "ADDON A", stream:0, ...
+                    if (count > 0) list?.scrollToPosition(minOf(4, count - 1))
                     ok = list?.visibility == View.VISIBLE && E2E.findByTag(act.window.decorView, "stream:0") != null
                 }
                 ok
             }
-            Thread.sleep(250)
+            scenario.onActivity { act ->
+                val list = E2E.findByTag(act.window.decorView, "detail:scroll") as RecyclerView
+                list.scrollToPosition(2)
+            }
+            Thread.sleep(400)
             E2E.phoneShot("phone-streams")
             scenario.onActivity { act ->
                 E2E.findByTag(act.window.decorView, "stream:0")!!.performClick()

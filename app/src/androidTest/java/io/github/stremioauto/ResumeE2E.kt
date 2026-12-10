@@ -31,8 +31,9 @@ class ResumeE2E {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
         // Open movie and play Direct MP4 1080p
-        h.clickTag("poster:${FakeStremio.MOVIE_ID}")
-        h.clickTag("detail:watch")
+        // From the catalog row, not Continue Watching: an earlier test may have left progress behind
+        h.clickTagIn("row:fake.addon.a:movie:top", "poster:${FakeStremio.MOVIE_ID}")
+        h.scrollToTag("stream:0")
         h.clickTag("stream:0")
         E2E.waitUntil(timeoutMs = 20_000L, desc = "movie playing") {
             val p = h.host.player
@@ -50,18 +51,19 @@ class ResumeE2E {
             h.host.home()
         }
 
-        // Continue watching chip appears and shows the movie
-        E2E.waitUntil(desc = "Continue watching chip visible") {
-            E2E.findByTag(h.host.rootView, "chip:continue") != null
-        }
-        h.clickTag("chip:continue")
-        E2E.waitUntil(desc = "movie poster in Continue watching") {
-            E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
+        // A Continue Watching row heads Home and shows the movie
+        E2E.waitUntil(desc = "movie poster in the Continue Watching row") {
+            val row = E2E.findByTag(h.host.rootView, "row:continue")
+            row != null && E2E.findByTag(row, "poster:${FakeStremio.MOVIE_ID}") != null
         }
         h.shot("car-resume-cw")
 
-        // Tap movie in Continue watching -> resumes at >= 4 s
-        h.clickTag("poster:${FakeStremio.MOVIE_ID}")
+        // Tap the movie in Continue Watching -> resumes at >= 4 s
+        E2E.runOnMain {
+            val row = E2E.findByTag(h.host.rootView, "row:continue")!!
+            val (x, y) = E2E.centerOf(h.host.rootView!!, E2E.findByTag(row, "poster:${FakeStremio.MOVIE_ID}")!!)
+            h.host.click(x, y)
+        }
         E2E.waitUntil(timeoutMs = 20_000L, desc = "resumed playback at >= 4 s") {
             val p = h.host.player
             h.host.inPlayer && p != null && p.playbackState == Player.STATE_READY && p.positionMs >= 4_000L

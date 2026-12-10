@@ -283,17 +283,56 @@ class CarHarness(
         return bmp
     }
 
-    fun clickTag(tag: String, timeoutMs: Long = 12_000L) {
-        E2E.waitUntil(timeoutMs, desc = "visible view with tag=$tag") {
-            val v = E2E.findByTag(host.rootView, tag)
-            v != null && v.width > 0 && v.height > 0
+    fun clickTag(tag: String, timeoutMs: Long = 12_000L) =
+        tapWhenSettled("visible view with tag=$tag", timeoutMs) { root -> E2E.findByTag(root, tag) }
+
+    /** Taps the view tagged [tag] inside the view tagged [parentTag] (a poster in one particular row). */
+    fun clickTagIn(parentTag: String, tag: String, timeoutMs: Long = 12_000L) =
+        tapWhenSettled("view tag=$tag inside $parentTag", timeoutMs) { root ->
+            E2E.findByTag(E2E.findByTag(root, parentTag), tag)
         }
-        E2E.runOnMain {
-            val root = host.rootView!!
-            val target = E2E.findByTag(root, tag)!!
-            val (cx, cy) = E2E.centerOf(root, target)
-            host.click(cx, cy)
+
+    /**
+     * Waits until [find] gives a laid-out view whose center lies on screen and has not moved since
+     * the previous poll (lists re-lay out as each addon answers), then taps that center.
+     */
+    private fun tapWhenSettled(desc: String, timeoutMs: Long, find: (View) -> View?) {
+        var last: Pair<Float, Float>? = null
+        var target: Pair<Float, Float>? = null
+        E2E.waitUntil(timeoutMs, pollMs = 150L, desc = desc) {
+            val root = host.rootView ?: return@waitUntil false
+            val v = find(root)
+            if (v == null || v.width <= 0 || v.height <= 0 || !v.isShown) {
+                last = null
+                return@waitUntil false
+            }
+            val c = E2E.centerOf(root, v)
+            val onScreen = c.first in 0f..root.width.toFloat() && c.second in 0f..root.height.toFloat()
+            val settled = onScreen && c == last
+            last = c
+            if (settled) target = c
+            settled
         }
+        E2E.runOnMain { target!!.let { (cx, cy) -> host.click(cx, cy) } }
+    }
+
+    /**
+     * Scrolls the current page down (or up, for a negative [stepPx]) until the view tagged [tag] is
+     * fully on screen, as a driver's swipes would, then returns.
+     */
+    fun scrollToTag(tag: String, stepPx: Float = 120f, maxSteps: Int = 25) {
+        repeat(maxSteps) {
+            val inView = E2E.callOnMain {
+                val root = host.rootView ?: return@callOnMain false
+                val v = E2E.findByTag(root, tag) ?: return@callOnMain false
+                val (_, cy) = E2E.centerOf(root, v)
+                v.isShown && cy - v.height / 2f >= 0f && cy + v.height / 2f <= root.height
+            }
+            if (inView) return
+            E2E.runOnMain { host.scroll(0f, stepPx) }
+            Thread.sleep(120)
+        }
+        throw AssertionError("view with tag=$tag never scrolled fully into view")
     }
 
     fun clickDescContains(needle: String, timeoutMs: Long = 12_000L) {

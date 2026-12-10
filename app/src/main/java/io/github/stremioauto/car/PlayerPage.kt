@@ -36,6 +36,7 @@ import io.github.stremioauto.player.CarPlayer
 import io.github.stremioauto.player.Gestures
 import io.github.stremioauto.player.TrackChoice
 import io.github.stremioauto.server.BuiltInServerController
+import io.github.stremioauto.ui.weight
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.accentButtonBg
 import io.github.stremioauto.ui.cardBg
@@ -99,7 +100,7 @@ class PlayerPage(
         tag = "player:title"
         setTextColor(Color.WHITE)
         textSize = 18f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
@@ -116,7 +117,7 @@ class PlayerPage(
         tag = "player:torrent_stats"
         setTextColor(UiColors.BADGE_CYAN_TEXT)
         textSize = 12f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         includeFontPadding = false
         background = roundedBg(0xCC102F3B.toInt(), 14, ctx, strokeColor = UiColors.BADGE_CYAN_TEXT, strokeDp = 1)
         setPadding(ctx.dp(10), ctx.dp(5), ctx.dp(10), ctx.dp(5))
@@ -173,7 +174,7 @@ class PlayerPage(
     private val posTv = TextView(ctx).apply {
         setTextColor(Color.WHITE)
         textSize = 13.5f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         text = "0:00"
     }
     private val durTv = TextView(ctx).apply {
@@ -361,7 +362,7 @@ class PlayerPage(
                     text = "Audio & Subtitles"
                     setTextColor(UiColors.TEXT_PRIMARY)
                     textSize = 17f
-                    setTypeface(null, Typeface.BOLD)
+                    weight(700)
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(tracksCloseBtn, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
             }
@@ -387,7 +388,7 @@ class PlayerPage(
         isFocusable = false
         setTextColor(Color.WHITE)
         textSize = 22f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         background = roundedBg(0xDD1E1B33.toInt(), 24, ctx, strokeColor = UiColors.BORDER_ACCENT, strokeDp = 1)
         setPadding(ctx.dp(20), ctx.dp(10), ctx.dp(20), ctx.dp(10))
         visibility = View.GONE
@@ -396,7 +397,7 @@ class PlayerPage(
     private val dragTimeTv = TextView(ctx).apply {
         setTextColor(Color.WHITE)
         textSize = 22f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         gravity = Gravity.CENTER
     }
     private val dragDeltaTv = TextView(ctx).apply {
@@ -420,7 +421,7 @@ class PlayerPage(
     private val countdownTitleTv = TextView(ctx).apply {
         setTextColor(Color.WHITE)
         textSize = 20f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         gravity = Gravity.CENTER
     }
     private val countdownSubTv = TextView(ctx).apply {
@@ -456,7 +457,7 @@ class PlayerPage(
         contentDescription = "Choose another stream"
         setTextColor(Color.WHITE)
         textSize = 16f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         isAllCaps = false
         background = accentButtonBg(ctx, 10)
         minimumHeight = ctx.dp(56)
@@ -670,7 +671,7 @@ class PlayerPage(
         text = label
         setTextColor(UiColors.ACCENT_LIGHT)
         textSize = 13f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         setPadding(ctx.dp(4), ctx.dp(10), ctx.dp(4), ctx.dp(6))
     }
 
@@ -699,7 +700,7 @@ class PlayerPage(
                 text = choice.label
                 setTextColor(if (choice.isSelected) Color.WHITE else UiColors.TEXT_SECONDARY)
                 textSize = 14f
-                setTypeface(null, if (choice.isSelected) Typeface.BOLD else Typeface.NORMAL)
+                weight(if (choice.isSelected) 700 else 500)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -991,7 +992,7 @@ class PlayerPage(
             text = label
             setTextColor(Color.WHITE)
             textSize = 13f
-            setTypeface(null, Typeface.BOLD)
+            weight(700)
             includeFontPadding = false
             setSingleLine(true)
             setPadding(ctx.dp(6), 0, 0, 0)

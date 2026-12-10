@@ -28,61 +28,73 @@ class UiFeaturesE2E {
         fake.close()
     }
 
+    /** Opens Discover dropdown [key] and picks the option tagged [option]. */
+    private fun pick(h: CarHarness, key: String, option: String) {
+        h.clickTag("dropdown:$key")
+        h.clickTag(option)
+        E2E.waitUntil(desc = "dropdown $key closed") { E2E.findByTag(h.host.rootView, "dropdown_panel:$key") == null }
+    }
+
     @Test
-    fun carGenreFilterLibraryWatchedAndStreamsAddonFilter() {
+    fun carDiscoverFiltersLibraryWatchedAndStreamsAddonFilter() {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
-        // 1. Genre filter on Popular Movies: Sci-Fi filters out odd-numbered movie tt1000001
-        E2E.waitUntil(desc = "genre filter chips visible on board") {
-            E2E.findByTag(h.host.rootView, "genre:Sci-Fi") != null &&
+        // 1. Discover opens on Popular Movies; the genre dropdown's Sci-Fi drops odd-numbered tt1000001
+        h.clickTag("rail:discover")
+        E2E.waitUntil(desc = "Discover grid with Fake Movie 1") {
+            E2E.findByTag(h.host.rootView, "page:discover")?.isShown == true &&
+                E2E.findByTag(h.host.rootView, "dropdown:genre") != null &&
                 E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
         }
+        h.clickTag("dropdown:genre")
+        E2E.waitUntil(desc = "genre options listed") { E2E.findByTag(h.host.rootView, "genre:Sci-Fi") != null }
+        h.shot("car-discover-genre-dropdown")
         h.clickTag("genre:Sci-Fi")
         E2E.waitUntil(desc = "Sci-Fi filtered catalog shows Fake Movie 2 and hides Fake Movie 1") {
             E2E.findByTag(h.host.rootView, "poster:tt1000002") != null &&
                 E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") == null
         }
-        h.clickTag("genre:All")
-        E2E.waitUntil(desc = "All genre restores Fake Movie 1") {
+        pick(h, "genre", "genre:All")
+        E2E.waitUntil(desc = "All genres restores Fake Movie 1") {
             E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
         }
 
-        // 1b. Year filter + Year+Genre filter on Popular Movies
-        E2E.waitUntil(desc = "year filter chips visible on board") {
-            E2E.findByTag(h.host.rootView, "year:2025") != null
-        }
-        h.clickTag("year:2025")
+        // 1b. Year, then year + genre, on Popular Movies
+        pick(h, "year", "year:2025")
         E2E.waitUntil(desc = "2025 year filter shows 2025 Movie 1") {
             E2E.findByTag(h.host.rootView, "poster:tt5202501") != null &&
                 E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") == null
         }
-        h.clickTag("genre:Sci-Fi")
+        pick(h, "genre", "genre:Sci-Fi")
         E2E.waitUntil(desc = "2025 + Sci-Fi filter shows even 2025 movie and hides odd") {
             E2E.findByTag(h.host.rootView, "poster:tt5202502") != null &&
                 E2E.findByTag(h.host.rootView, "poster:tt5202501") == null
         }
 
-        // 1c. Per-year New catalog ("New by Year · Movie"): defaults to newest year (2026) with no All years
-        h.clickTag("chip:fake.addon.a:movie:year")
-        E2E.waitUntil(desc = "New by Year catalog loads 2026 movies without All years chip") {
-            E2E.findByTag(h.host.rootView, "year:All") == null &&
-                E2E.findByTag(h.host.rootView, "poster:tt5202601") != null
+        // 1c. Per-year catalog ("New by Year - Movie"): defaults to the newest year (2026), no All years
+        pick(h, "catalog", "catalog:fake.addon.a:movie:year")
+        E2E.waitUntil(desc = "New by Year catalog loads 2026 movies") {
+            E2E.findByTag(h.host.rootView, "poster:tt5202601") != null
+        }
+        h.clickTag("dropdown:year")
+        E2E.waitUntil(desc = "year options without All years") {
+            E2E.findByTag(h.host.rootView, "year:2024") != null && E2E.findByTag(h.host.rootView, "year:All") == null
         }
         h.clickTag("year:2024")
-        h.clickTag("genre:Sci-Fi")
+        pick(h, "genre", "genre:Sci-Fi")
         E2E.waitUntil(desc = "New by Year 2024 + Sci-Fi shows 2024 Sci-Fi movie") {
             E2E.findByTag(h.host.rootView, "poster:tt5202402") != null &&
                 E2E.findByTag(h.host.rootView, "poster:tt5202401") == null
         }
         h.shot("car-year-catalog")
 
-        // Return to Popular Movies for Detail/Streams/Library flow
-        h.clickTag("chip:fake.addon.a:movie:top")
+        // Back to Popular Movies (filters reset) for the Detail / Library flow
+        pick(h, "catalog", "catalog:fake.addon.a:movie:top")
         E2E.waitUntil(desc = "back on Popular Movies") {
             E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
         }
 
-        // 2. DetailPage: toggle Library & Mark Watched
+        // 2. Detail: toggle Library and Watched
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
         E2E.waitUntil(desc = "detail library and watched buttons ready") {
             E2E.findByTag(h.host.rootView, "detail:library") != null &&
@@ -97,9 +109,8 @@ class UiFeaturesE2E {
             AppGraph.get(E2E.targetCtx).progress.isVideoWatched(FakeStremio.MOVIE_ID)
         }
 
-        // 3. StreamsPage: filter by Addon B pill, then restore All
-        h.clickTag("detail:watch")
-        E2E.waitUntil(desc = "streams addon filter pills visible") {
+        // 3. The detail page's streams: filter by the Addon B tab, then back to All
+        E2E.waitUntil(desc = "streams addon tabs visible") {
             val pillB = E2E.findByTag(h.host.rootView, "streams_filter:fake.addon.b")
             pillB != null && pillB.width > 0 &&
                 E2E.findByTag(h.host.rootView, "addon_header:fake.addon.a") != null
@@ -114,15 +125,14 @@ class UiFeaturesE2E {
             E2E.findByTag(h.host.rootView, "addon_header:fake.addon.a") != null
         }
 
-        // 4. Return Home -> Library chip appears with Fake Movie 1
-        E2E.runOnMain { h.host.home() }
-        E2E.waitUntil(desc = "Library chip visible on car board") {
-            E2E.findByTag(h.host.rootView, "chip:library") != null
-        }
-        h.clickTag("chip:library")
+        // 4. Library (rail) lists the saved movie
+        E2E.runOnMain { h.host.back() }
+        h.clickTag("rail:library")
         E2E.waitUntil(desc = "Saved Fake Movie 1 appears in Library") {
-            E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
+            val grid = E2E.findByTag(h.host.rootView, "library:grid")
+            grid != null && E2E.findByTag(grid, "poster:${FakeStremio.MOVIE_ID}") != null
         }
+        h.shot("car-library")
         assertTrue(AppGraph.get(E2E.targetCtx).repository.isInLibrary(FakeStremio.MOVIE_ID))
     }
 
@@ -144,22 +154,29 @@ class UiFeaturesE2E {
             scenario.onActivity { act ->
                 E2E.findByTag(act.window.decorView, "nav:discover")!!.performClick()
             }
-            E2E.waitUntil(desc = "Discover tab shows genre and year filter chips", onMain = false) {
+            E2E.waitUntil(desc = "Discover tab shows its type / catalog / genre dropdowns", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
-                    ok = E2E.findByTag(act.window.decorView, "genre:Action") != null &&
-                        E2E.findByTag(act.window.decorView, "year:2025") != null &&
+                    ok = E2E.findByTag(act.window.decorView, "dropdown:type") != null &&
+                        E2E.findByTag(act.window.decorView, "dropdown:genre") != null &&
                         E2E.findByTag(act.window.decorView, "poster:${FakeStremio.MOVIE_ID}") != null
                 }
                 ok
             }
             E2E.phoneShot("phone-discover")
 
-            // 1b. Combine Year + Genre on Phone Discover
-            scenario.onActivity { act ->
-                E2E.findByTag(act.window.decorView, "year:2025")!!.performClick()
-                E2E.findByTag(act.window.decorView, "genre:Sci-Fi")!!.performClick()
+            // 1b. Combine Year + Genre on Phone Discover via the dropdowns
+            fun phonePick(key: String, option: String) {
+                scenario.onActivity { act -> E2E.findByTag(act.window.decorView, "dropdown:$key")!!.performClick() }
+                E2E.waitUntil(desc = "option $option listed", onMain = false) {
+                    var ok = false
+                    scenario.onActivity { act -> ok = E2E.findByTag(act.window.decorView, option) != null }
+                    ok
+                }
+                scenario.onActivity { act -> E2E.findByTag(act.window.decorView, option)!!.performClick() }
             }
+            phonePick("year", "year:2025")
+            phonePick("genre", "genre:Sci-Fi")
             E2E.waitUntil(desc = "Phone Discover shows 2025 Sci-Fi movies", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
@@ -174,13 +191,15 @@ class UiFeaturesE2E {
             scenario.onActivity { act ->
                 E2E.findByTag(act.window.decorView, "nav:library")!!.performClick()
             }
-            E2E.waitUntil(desc = "Library tab shows library type filters", onMain = false) {
+            E2E.waitUntil(desc = "Library tab shows its type and sort dropdowns", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
-                    ok = E2E.findByTag(act.window.decorView, "libfilter:movie") != null
+                    ok = E2E.findByTag(act.window.decorView, "dropdown:libtype") != null &&
+                        E2E.findByTag(act.window.decorView, "dropdown:libsort") != null
                 }
                 ok
             }
+            phonePick("libtype", "libfilter:movie")
 
             // 3. Switch to Addons tab and install Addon D directly from AddonsPage
             scenario.onActivity { act ->

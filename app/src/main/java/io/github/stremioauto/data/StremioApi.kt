@@ -19,6 +19,7 @@ import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
@@ -129,10 +130,11 @@ class StremioApi(
         postApi("datastorePut", body)
     }
 
-    suspend fun fetchManifest(manifestUrl: String): AddonDescriptor = withContext(Dispatchers.IO) {
+    suspend fun fetchManifest(manifestUrl: String, callTimeoutMs: Long? = null): AddonDescriptor = withContext(Dispatchers.IO) {
         val normalized = normalizeManifestUrl(manifestUrl)
         val req = Request.Builder().url(normalized).get().build()
-        http.newCall(req).execute().use { resp ->
+        val client = callTimeoutMs?.let { http.newBuilder().callTimeout(it, TimeUnit.MILLISECONDS).build() } ?: http
+        client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code} loading manifest", resp.code)
             val text = resp.body?.string().orEmpty()
             val contentType = resp.header("Content-Type").orEmpty()

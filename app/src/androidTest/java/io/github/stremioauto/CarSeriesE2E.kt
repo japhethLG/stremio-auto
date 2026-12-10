@@ -29,11 +29,10 @@ class CarSeriesE2E {
     }
 
     @Test
-    fun seriesSeasonChipsAutoplayNextAndAutoplayOff() {
+    fun seriesSeasonPillsAutoplayNextAndAutoplayOff() {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
-        // Select Popular Series chip
-        h.clickTag("chip:fake.addon.a:series:top")
+        // The series sits in Home's "Popular Series" row
         h.clickTag("poster:${FakeStremio.SERIES_ID}")
 
         // Verify Season chips (Season 1, Season 2, Specials) and S1 episodes
@@ -46,7 +45,7 @@ class CarSeriesE2E {
         h.shot("car-series-detail")
 
         // Scroll down to S1E3 and tap it
-        E2E.runOnMain { h.host.scroll(0f, 400f) }
+        h.scrollToTag("episode:${FakeStremio.SERIES_ID}:1:3")
         h.clickTag("episode:${FakeStremio.SERIES_ID}:1:3")
 
         // Pick Addon A S1E3 1080p (bingeGroup = fake-1080)
@@ -74,7 +73,7 @@ class CarSeriesE2E {
         E2E.waitUntil(desc = "back on series detail") {
             E2E.findByTag(h.host.rootView, "page:detail") != null
         }
-        E2E.runOnMain { h.host.scroll(0f, -400f) }
+        h.scrollToTag("episode:${FakeStremio.SERIES_ID}:1:1", stepPx = -120f)
         h.clickTag("episode:${FakeStremio.SERIES_ID}:1:1")
         h.clickTag("stream:0")
 

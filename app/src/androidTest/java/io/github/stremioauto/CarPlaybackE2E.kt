@@ -38,19 +38,12 @@ class CarPlaybackE2E {
     fun browseAndPlayMovieWithOverlayDoubleTapPauseAndBack() {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
-        // Board -> Detail
+        // Home -> Detail, whose right pane lists the movie's streams
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
-        E2E.waitUntil(desc = "detail watch button") {
-            E2E.findByTag(h.host.rootView, "detail:watch") != null
-        }
-        h.shot("car-detail-800x480")
-
-        // Detail -> Streams
-        h.clickTag("detail:watch")
-        E2E.waitUntil(desc = "streams loaded") {
+        E2E.waitUntil(desc = "streams loaded on detail") {
             E2E.findByTag(h.host.rootView, "stream:0") != null
         }
-        h.shot("car-streams-800x480")
+        h.shot("car-detail-streams-800x480")
 
         // Streams -> Player (Direct MP4 1080p, 362s)
         h.clickTag("stream:0")
@@ -141,16 +134,16 @@ class CarPlaybackE2E {
         E2E.waitUntil(desc = "player paused") { !h.host.isPlaying }
         assertFalse(E2E.callOnMain { h.host.isPlaying })
 
-        // Back returns to Streams
+        // Back returns to the detail page and its streams
         E2E.runOnMain { h.host.back() }
-        E2E.waitUntil(desc = "returned to streams page") {
-            !h.host.inPlayer && E2E.findByTag(h.host.rootView, "page:streams") != null
+        E2E.waitUntil(desc = "returned to detail page") {
+            !h.host.inPlayer && E2E.findByTag(h.host.rootView, "page:detail")?.isShown == true
         }
-        assertEquals("streams", E2E.callOnMain { h.host.navigator?.current?.pageId })
+        assertEquals("detail", E2E.callOnMain { h.host.navigator?.current?.pageId })
         assertTrue(E2E.callOnMain { !h.host.inPlayer })
 
         // Also play Addon B Mirror (sample.mp4, real bright video frames) to verify non-blank video frame without overlay
-        E2E.runOnMain { h.host.scroll(0f, 600f) }
+        h.scrollToTag("stream:6")
         h.clickTag("stream:6")
         E2E.waitUntil(timeoutMs = 15_000L, desc = "Addon B sample.mp4 ready") {
             val p = h.host.player

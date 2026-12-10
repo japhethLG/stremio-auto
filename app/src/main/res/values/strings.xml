@@ -25,7 +25,7 @@
     <string name="keep_background_label">Keep playing in background</string>
     <string name="resume_reconnect_label">Resume on car reconnect</string>
     <string name="continue_watching">Continue watching</string>
-    <string name="nav_board">Board</string>
+    <string name="nav_board">Home</string>
     <string name="nav_discover">Discover</string>
     <string name="nav_library">Library</string>
     <string name="nav_addons">Addons</string>

@@ -8,6 +8,9 @@ import io.github.stremioauto.data.MetaDetail
 import io.github.stremioauto.data.MetaPreview
 import io.github.stremioauto.data.Video
 
+/** The root sections, as in Stremio's bottom bar (phone) and side rail (car). */
+enum class BrowseTab { HOME, DISCOVER, LIBRARY, ADDONS }
+
 class Navigator(
     private val context: Context,
     private val container: FrameLayout,
@@ -19,6 +22,10 @@ class Navigator(
     val current: Page? get() = stack.lastOrNull()
     val depth: Int get() = stack.size
     val canGoBack: Boolean get() = stack.size > 1
+
+    /** The section whose page is at the root of the stack. */
+    var currentTab: BrowseTab = BrowseTab.HOME
+        private set
 
     fun push(page: Page) {
         stack.lastOrNull()?.let { prev ->
@@ -84,15 +91,43 @@ class Navigator(
         }
     }
 
-    fun openBoard(mode: BoardMode = BoardMode.HOME) {
-        replaceRoot(BoardPage(context, this, mode))
+    /**
+     * Shows a section. Re-selecting the section that is already open pops back to its root;
+     * [catalogKey] opens Discover on that catalog (a row's SEE ALL).
+     */
+    fun openTab(tab: BrowseTab, catalogKey: String? = null) {
+        val root = stack.firstOrNull()
+        if (tab == currentTab && root != null && root.pageId == pageIdFor(tab)) {
+            popToRoot()
+            if (catalogKey != null) (root as? DiscoverPage)?.selectCatalog(catalogKey)
+            return
+        }
+        currentTab = tab
+        replaceRoot(
+            when (tab) {
+                BrowseTab.HOME -> HomePage(context, this)
+                BrowseTab.DISCOVER -> DiscoverPage(context, this, catalogKey)
+                BrowseTab.LIBRARY -> LibraryPage(context, this)
+                BrowseTab.ADDONS -> AddonsPage(context, this)
+            },
+        )
     }
 
-    fun openAddons() {
-        replaceRoot(AddonsPage(context, this))
+    private fun pageIdFor(tab: BrowseTab): String = when (tab) {
+        BrowseTab.HOME -> "home"
+        BrowseTab.DISCOVER -> "discover"
+        BrowseTab.LIBRARY -> "library"
+        BrowseTab.ADDONS -> "addons"
     }
 
     fun openSearch(query: String) {
+        val cur = current
+        if (cur is SearchResultsPage) {
+            stack.removeAt(stack.lastIndex)
+            cur.onHidden()
+            cur.release()
+            container.removeView(cur.view)
+        }
         push(SearchResultsPage(context, this, query))
     }
 

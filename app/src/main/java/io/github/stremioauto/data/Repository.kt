@@ -89,7 +89,7 @@ class Repository(
             return applyLocalAddons(cachedAddons!!)
         }
         return try {
-            val base = api.addonCollectionGet(key)
+            val base = refreshManifests(api.addonCollectionGet(key))
             cachedAddons = base
             cachedAddonsAuthKey = key
             if (base.isNotEmpty()) {
@@ -114,6 +114,32 @@ class Repository(
                 throw t
             }
         }
+    }
+
+    /** Live manifests by transport URL with the time they were fetched; the Addons page reloads on every visit. */
+    private val liveManifests = ConcurrentHashMap<String, Pair<Long, Manifest>>()
+
+    /**
+     * The API returns each addon's manifest as it was when installed (Cinemeta's year list stops at
+     * the year it was saved), so fetch the live manifest from every transport URL, as the official app
+     * does. Keeps the stored copy when an addon is slow, down or answers with a different id.
+     */
+    private suspend fun refreshManifests(addons: List<AddonDescriptor>): List<AddonDescriptor> = coroutineScope {
+        addons.map { addon ->
+            async {
+                try {
+                    val now = System.currentTimeMillis()
+                    val live = liveManifests[addon.transportUrl]?.takeIf { now - it.first < MANIFEST_REFRESH_TTL_MS }?.second
+                        ?: api.fetchManifest(addon.transportUrl, callTimeoutMs = MANIFEST_REFRESH_TIMEOUT_MS).manifest
+                            .also { liveManifests[addon.transportUrl] = now to it }
+                    if (live.id == addon.manifest.id) addon.copy(manifest = live) else addon
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    addon
+                }
+            }
+        }.awaitAll()
     }
 
     private fun applyLocalAddons(base: List<AddonDescriptor>): List<AddonDescriptor> {
@@ -536,6 +562,8 @@ class Repository(
 
     companion object {
         private const val TAG = "StremioAddon"
+        private const val MANIFEST_REFRESH_TIMEOUT_MS = 4_000L
+        private const val MANIFEST_REFRESH_TTL_MS = 10 * 60_000L
         private const val CINEMETA_BASE = "https://v3-cinemeta.strem.io"
 
         fun classifyAddonError(t: Throwable): String = when {

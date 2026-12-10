@@ -62,6 +62,15 @@ class RepositoryTest {
                         ]}}
                         """.trimIndent(),
                     )
+                    // Live manifests: Custom has moved on since it was installed; Broken's URL now serves another addon
+                    path == "/custom/manifest.json" -> MockResponse().setBody(
+                        """{"id":"custom","version":"2.0.0","name":"Custom Live","types":["movie"],"resources":["catalog"],"catalogs":[
+                            {"type":"movie","id":"picks","name":"Picks","extra":[{"name":"genre","options":["Action","Sci-Fi"]},{"name":"skip"}]}
+                        ]}""",
+                    )
+                    path == "/broken/manifest.json" -> MockResponse().setBody(
+                        """{"id":"someone.else","name":"Impostor","types":["movie"],"resources":["stream"],"catalogs":[]}""",
+                    )
                     path == "/api/datastoreGet" -> MockResponse().setBody("""{"result":[]}""")
                     path == "/api/datastorePut" -> {
                         datastorePutBodies.add(request.body.readUtf8())
@@ -122,6 +131,15 @@ class RepositoryTest {
         assertEquals(1, groups.size)
         assertEquals("Fast", groups[0].addon.manifest.name)
         assertEquals("Fast 1080p", groups[0].streams[0].displayName)
+    }
+
+    @Test
+    fun refreshesStoredManifestsFromTheirTransportUrls() = runBlocking {
+        val byId = repo.addons().associateBy { it.manifest.id }
+        assertEquals("Custom Live", byId.getValue("custom").manifest.name)
+        assertEquals("Fast", byId.getValue("fast").manifest.name) // 404: stored copy kept
+        assertEquals("Broken", byId.getValue("broken").manifest.name) // different id: stored copy kept
+        assertTrue(byId.getValue("custom").transportUrl.endsWith("/custom/manifest.json"))
     }
 
     @Test

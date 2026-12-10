@@ -13,16 +13,18 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import io.github.stremioauto.data.SubtitleSize
 import io.github.stremioauto.data.VideoAspect
+import io.github.stremioauto.ui.weight
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.accentButtonBg
 import io.github.stremioauto.ui.appBackground
-import io.github.stremioauto.ui.cardBg
+import io.github.stremioauto.ui.outlinedBg
 import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.pillBadge
 import io.github.stremioauto.ui.pressableBg
@@ -59,12 +61,12 @@ class SettingsActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xD90D0B19.toInt())
-            setPadding(dp(10), dp(8), dp(16), dp(8))
+            setBackgroundColor(UiColors.BG)
+            setPadding(dp(10), dp(10), dp(16), dp(4))
             addView(ImageButton(this@SettingsActivity).apply {
                 tag = "settings:back"
                 contentDescription = getString(R.string.back)
-                setImageResource(R.drawable.ic_arrow_back)
+                setImageResource(R.drawable.ic_chevron_left)
                 setColorFilter(UiColors.TEXT_PRIMARY)
                 background = pressableBg(roundedBg(0x18FFFFFF, 18, this@SettingsActivity), 18, this@SettingsActivity)
                 minimumWidth = dp(40)
@@ -76,33 +78,32 @@ class SettingsActivity : Activity() {
                 text = getString(R.string.settings)
                 setTextColor(UiColors.TEXT_PRIMARY)
                 textSize = 18.5f
-                setTypeface(null, Typeface.BOLD)
+                weight(700)
                 setPadding(dp(12), 0, 0, 0)
             })
         }
         root.addView(header)
-        root.addView(View(this).apply { setBackgroundColor(UiColors.BORDER_SUBTLE) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(36))
+            setPadding(dp(16), dp(4), dp(16), dp(36))
         }
 
         // 1. Account section
-        body.addView(sectionTitle("Stremio Account"))
+        body.addView(sectionTitle("Account", R.drawable.ic_person, first = true))
         accountSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 14)
+            background = null
             setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         body.addView(accountSection)
         renderAccountSection()
 
         // 2. Addons section
-        body.addView(sectionTitle("Addons"))
+        body.addView(sectionTitle("Addons", R.drawable.ic_extension))
         val addonsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 14)
+            background = null
             setPadding(dp(14), dp(12), dp(14), dp(14))
         }
         addonsListContainer = LinearLayout(this).apply {
@@ -160,10 +161,10 @@ class SettingsActivity : Activity() {
         renderAddonsList()
 
         // 3. Streaming server
-        body.addView(sectionTitle("Streaming Server (Torrents)"))
+        body.addView(sectionTitle("Streaming server", R.drawable.ic_layers))
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 14)
+            background = null
             setPadding(dp(14), dp(10), dp(14), dp(12))
         }
         val serverInput = styledInput("http://127.0.0.1:11470", "settings:server_url").apply {
@@ -252,10 +253,10 @@ class SettingsActivity : Activity() {
         body.addView(serverCard)
 
         // 4. Playback & Language preferences
-        body.addView(sectionTitle("Playback & Car Preferences"))
+        body.addView(sectionTitle("Player & car", R.drawable.ic_tune))
         val playbackCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(this@SettingsActivity, 14)
+            background = null
             setPadding(dp(14), dp(12), dp(14), dp(10))
         }
 
@@ -367,7 +368,7 @@ class SettingsActivity : Activity() {
                         text = initial
                         setTextColor(Color.WHITE)
                         textSize = 16f
-                        setTypeface(null, Typeface.BOLD)
+                        weight(700)
                     }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
                 }
                 addView(avatar, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
@@ -381,7 +382,7 @@ class SettingsActivity : Activity() {
                         text = "Signed in as $email"
                         setTextColor(UiColors.TEXT_PRIMARY)
                         textSize = 14f
-                        setTypeface(null, Typeface.BOLD)
+                        weight(700)
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                     })
@@ -411,6 +412,7 @@ class SettingsActivity : Activity() {
             }
             val passInput = styledInput("Password", "settings:password").apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                weight(400) // a password inputType resets the typeface to monospace
             }
             val errTv = TextView(this).apply {
                 tag = "settings:login_error"
@@ -499,7 +501,7 @@ class SettingsActivity : Activity() {
                         minWidth = 0
                         background = pressableBg(roundedBg(0x1FFF6B6B, 8, this@SettingsActivity), 8, this@SettingsActivity)
                         textSize = 12f
-                        setTypeface(null, Typeface.BOLD)
+                        weight(700)
                         setPadding(dp(10), dp(3), dp(10), dp(3))
                         setOnClickListener {
                             app.repository.removeAddon(a.transportUrl)
@@ -514,9 +516,28 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun sectionTitle(label: String): TextView = sectionHeader(this, label).apply {
-        setTextColor(UiColors.ACCENT_LIGHT)
-        setPadding(dp(4), dp(18), dp(4), dp(7))
+    /** Stremio's settings section heading: a divider above (except the first), an icon and a muted uppercase label. */
+    private fun sectionTitle(label: String, iconRes: Int, first: Boolean = false): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        if (!first) {
+            addView(View(this@SettingsActivity).apply { setBackgroundColor(UiColors.DIVIDER) }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1),
+            ).apply { topMargin = dp(22) })
+        }
+        addView(LinearLayout(this@SettingsActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(if (first) 12 else 26), 0, dp(10))
+            addView(ImageView(this@SettingsActivity).apply {
+                setImageResource(iconRes)
+                setColorFilter(UiColors.TEXT_SECONDARY)
+            }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(16) })
+            addView(sectionHeader(this@SettingsActivity, label).apply {
+                setTextColor(UiColors.TEXT_SECONDARY)
+                textSize = 16f
+            })
+        })
     }
 
     private fun smallLabel(label: String): TextView = TextView(this).apply {
@@ -539,8 +560,8 @@ class SettingsActivity : Activity() {
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 13.5f
         isSingleLine = true
-        background = roundedBg(UiColors.SURFACE_ELEVATED, 10, this@SettingsActivity, strokeColor = UiColors.BORDER, strokeDp = 1)
-        setPadding(dp(12), dp(10), dp(12), dp(10))
+        background = outlinedBg(this@SettingsActivity, 12)
+        setPadding(dp(14), dp(11), dp(14), dp(11))
     }
 
     private fun primaryButton(label: String, tagName: String, onClick: () -> Unit): Button = Button(this).apply {
@@ -549,12 +570,12 @@ class SettingsActivity : Activity() {
         contentDescription = label
         setTextColor(Color.WHITE)
         textSize = 13.5f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         isAllCaps = false
-        background = accentButtonBg(this@SettingsActivity, 10)
-        minimumHeight = dp(42)
-        minHeight = dp(42)
-        setPadding(dp(16), dp(8), dp(16), dp(8))
+        background = accentButtonBg(this@SettingsActivity, 24)
+        minimumHeight = dp(46)
+        minHeight = dp(46)
+        setPadding(dp(20), dp(6), dp(20), dp(6))
         setOnClickListener { onClick() }
     }
 
@@ -564,16 +585,12 @@ class SettingsActivity : Activity() {
         contentDescription = label
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 13.5f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         isAllCaps = false
-        background = pressableBg(
-            roundedBg(UiColors.SURFACE_ELEVATED, 10, this@SettingsActivity, strokeColor = UiColors.BORDER, strokeDp = 1),
-            10,
-            this@SettingsActivity,
-        )
-        minimumHeight = dp(42)
-        minHeight = dp(42)
-        setPadding(dp(14), dp(8), dp(14), dp(8))
+        background = pressableBg(outlinedBg(this@SettingsActivity, 14), 14, this@SettingsActivity)
+        minimumHeight = dp(46)
+        minHeight = dp(46)
+        setPadding(dp(18), dp(6), dp(18), dp(6))
         setOnClickListener { onClick() }
     }
 
@@ -589,8 +606,8 @@ class SettingsActivity : Activity() {
             contentDescription = title
             isChecked = checked
             val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            thumbTintList = ColorStateList(states, intArrayOf(UiColors.ACCENT_LIGHT, Color.parseColor("#B5B2C8")))
-            trackTintList = ColorStateList(states, intArrayOf(UiColors.ACCENT, Color.parseColor("#353152")))
+            thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.parseColor("#C9C6CF")))
+            trackTintList = ColorStateList(states, intArrayOf(UiColors.PLAY_GREEN, UiColors.SURFACE_ALT))
             setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
         }
         return LinearLayout(this).apply {
@@ -602,8 +619,8 @@ class SettingsActivity : Activity() {
                 addView(TextView(this@SettingsActivity).apply {
                     text = title
                     setTextColor(UiColors.TEXT_PRIMARY)
-                    textSize = 14f
-                    setTypeface(null, Typeface.BOLD)
+                    textSize = 16f
+                    weight(500)
                     includeFontPadding = false
                 })
                 if (!subtitle.isNullOrBlank()) {

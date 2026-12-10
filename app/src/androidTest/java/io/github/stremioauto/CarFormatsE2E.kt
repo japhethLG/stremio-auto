@@ -45,9 +45,8 @@ class CarFormatsE2E {
             assertTrue("Shared MediaSession should be active", CarLink.mediaSession(E2E.targetCtx).isActive)
         }
 
-        // Open Movie Streams
+        // Open the movie: its streams are listed on the detail page
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
-        h.clickTag("detail:watch")
         E2E.waitUntil(desc = "streams list loaded") {
             E2E.findByTag(h.host.rootView, "stream:3") != null
         }
@@ -97,6 +96,7 @@ class CarFormatsE2E {
         }
         E2E.runOnMain { h.host.player!!.addListener(listener) }
         try {
+            h.scrollToTag(streamTag)
             h.clickTag(streamTag)
             E2E.waitUntil(timeoutMs = 15_000L, desc = "$label reached READY with selected audio track") {
                 val p = h.host.player ?: return@waitUntil false

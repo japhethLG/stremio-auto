@@ -9,7 +9,7 @@ app/src/main/java/io/github/stremioauto/
 ├── AppGraph.kt              Process-wide OkHttpClient, Coil ImageLoader (allowHardware=false), Repository, Settings, Account, ProgressStore
 ├── CarLink.kt               Process-wide bridge between phone UI, MediaService, MediaSession, and live CarSurfaceHost; tears down server/FGS on car disconnect
 ├── InstallCheck.kt          Play Store installer verification & KingInstaller prompt (adapted from yt-auto)
-├── MainActivity.kt          Phone launcher: single dismissible status banner, search bar, 4-tab bottom nav (Board/Discover/Library/Addons), shared Navigator, lifecycle-aware RemoteBar
+├── MainActivity.kt          Phone launcher laid out like Stremio's app: logo + search pill on top, one dismissible status banner, Home/Discover/Library/Addons/Settings bottom nav (hidden on detail and stream pages), shared Navigator, lifecycle-aware RemoteBar
 ├── SettingsActivity.kt      Stremio login/logout, addon management, streaming server URL/test + windowed buffer toggle, language & car playback/720p cap preferences
 ├── RemoteBar.kt             MediaController-bound phone playback control bar (pauses polling in onStop() to eliminate screen-off wakeups)
 ├── MediaService.kt          MediaBrowserService exposing MediaSession token, Continue Watching browse tree, and `mediaPlayback` foreground service for Android 15 audio focus
@@ -19,19 +19,24 @@ app/src/main/java/io/github/stremioauto/
 │   ├── StremioApi.kt        OkHttp client for login, logout, addonCollectionGet, datastoreGet, datastorePut (library sync), manifest fetch, server check
 │   ├── StreamBadgeParser.kt Pure-Kotlin parser extracting quality/HDR/codec/audio/size/seeder/source badges from addon stream metadata
 │   ├── StreamResolver.kt    Resolves HTTP/HLS/proxyHeaders/infoHash torrent URLs and picks autoplay-next streams by bingeGroup
-│   ├── Repository.kt        Coroutine repository with in-memory caching, genre-filtered catalog paging, local+synced library management, and parallel per-addon stream fetching (10 s timeout)
+│   ├── Repository.kt        Coroutine repository with in-memory caching, live manifest refresh (the account stores install-time copies), genre-filtered catalog paging, local+synced library management, and parallel per-addon stream fetching (10 s timeout)
 │   ├── Settings.kt          SharedPreferences wrapper (debug-only apiBase override, local library, torrentWindowedStreaming, limitCarVideo720p)
 │   ├── Account.kt           Auth key & email persistence
 │   ├── ProgressStore.kt     Local playback progress, persistent watched IDs, Continue Watching dismiss, ≥ 92% watched tracking, and account library merge
 │   └── PlayRequest.kt       Serializable handoff payload between browse UI, CarLink, and PlayerPage
 ├── ui/
-│   ├── UiStyle.kt           Obsidian-violet Stremio design system (cardBg, accentButtonBg, gradientBg, semantic pill badges, violet SeekBar styling, UiConfig CAR vs PHONE)
-│   ├── Page.kt / Navigator.kt  View page stack keeping background pages alive and restoring state cleanly on Back
-│   ├── BoardPage.kt         Home/Discover/Library modes, non-clipping catalog chips, Discover genre & Library type sub-filters, IMDb/year/watched poster badges, Continue Watching dismiss
-│   ├── SearchResultsPage.kt Multi-catalog search grouped by catalog with rating/type/watched pills
-│   ├── DetailPage.kt        Full-bleed backdrop + vertical scrim, optional logo, metadata/genre pills, cast/director credits, Resume CTA, Library sync & Watched toggles, season tabs & episode progress/watched states
-│   ├── StreamsPage.kt       Mini poster header, addon filter pill tabs, inline quality/codec/source pills, Last Played pinning, lazy torrent server reachability check
-│   └── AddonsPage.kt        Dedicated phone Addons manager tab (install by URL, addon cards with resource/type badges, remove, reset)
+│   ├── UiStyle.kt           Stremio palette (#0C0B11 background, #27252D surfaces, #7B5BF5 violet, #1245A6 selected tabs, #22B365 play), Plus Jakarta Sans weights via `weight()`, shared drawables, UiConfig CAR vs PHONE
+│   ├── Components.kt        Shared widgets: logo mark, poster cell, catalog rows (title + SEE ALL + poster strip), in-page dropdowns (no popup windows, so they work on the car's synthetic touches), blue tab pills, grey chips, hero icon buttons
+│   ├── Page.kt / Navigator.kt  View page stack keeping background pages alive and restoring state on Back; `openTab()` switches the Home / Discover / Library / Addons sections
+│   ├── HomePage.kt          Stremio's board: Continue Watching, then one lazily loaded poster row per catalog ("Popular - Movie") with SEE ALL into Discover
+│   ├── DiscoverPage.kt      Type / catalog / genre / year dropdowns over a paging poster grid
+│   ├── LibraryPage.kt       Type and sort dropdowns over the saved (and synced) titles
+│   ├── SearchResultsPage.kt One poster row per catalog that matched
+│   ├── MetaViews.kt         Detail building blocks: phone hero (backdrop, logo, back), pinned collapsing bar, meta line with IMDb badge, credits, Library/Watched pill, episode rows, car backdrop
+│   ├── DetailPage.kt        Phone: hero, meta, genres, credits, then the movie's streams or the season pills and episodes in one list. Car: Stremio's landscape split (info left, streams/episodes right)
+│   ├── StreamsSection.kt    The stream list shared by detail and episode pages: addon tabs, sort, Last Played, cards with a green play dot, progressive loading, lazy torrent server check
+│   ├── StreamsPage.kt       Stremio's episode screen ("S01E01 - Title", overview, then streams); split on the car
+│   └── AddonsPage.kt        Phone Addons tab: All/Movies/Series tabs, install by URL, Stremio addon cards (icon, tick, types, version, Uninstall), reset
 ├── player/
 │   ├── CarPlayer.kt         Media3 1.9.0 ExoPlayer + Jellyfin FFmpeg extension (EXTENSION_RENDERER_MODE_ON), PCM-only stereo AudioSink, explicit USAGE_MEDIA audio focus, play-only tick loop, 30 s idle-pause FGS/torrent cooldown, video decode disable & car display resolution cap, speed control, track selection
 │   ├── StereoDownmixAudioProcessor.kt  Zero-allocation ITU-R BS.775 multichannel (3..8+ ch) to 2-channel stereo PCM downmixer for Android Auto's stereo audio sink
@@ -53,6 +58,7 @@ app/src/main/java/io/github/stremioauto/
     ├── StremioCarAppService.kt  CarAppService (NAVIGATION category), CarConnection disconnect/reconnect observer, session installer check
     ├── CarScreen.kt         Car Screen + SurfaceCallback building NavigationTemplate with action strips
     ├── CarTemplates.kt      CarSearchScreen (SearchTemplate), CarSettingsScreen & CarTracksScreen (ListTemplate)
+    ├── CarRail.kt           Stremio's landscape nav rail (logo, Search, Home, Discover, Library), shown on section roots
     ├── CarSurfaceHost.kt    VirtualDisplay + Presentation owner (plain Context, testable without CarContext), deterministic overlay tap & jitter-scroll reveal, 10 s detached display release + audio-only background mode
     ├── PlayerPage.kt        TextureView PlayerView, cinema gradient overlay, live P2P swarm HUD, Streams switcher, Speed/Aspect toggles, in-overlay Audio & Subtitles Track Picker, skip/drag indicators, error panel, 5 s autoplay countdown
     └── SurfaceRules.kt      Split-screen visible/stable area bounds, strip pinning, Binder-safe artwork scaling (adapted from yt-auto)

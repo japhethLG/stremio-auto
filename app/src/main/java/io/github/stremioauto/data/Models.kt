@@ -85,6 +85,7 @@ data class Manifest(
     val types: List<String> = emptyList(),
     val catalogs: List<CatalogDescriptor> = emptyList(),
     val idPrefixes: List<String>? = null,
+    val logo: String? = null,
 ) {
     fun parsedResources(): List<ResourceDescriptor> {
         val manifestTypes = types.filter { it.isNotBlank() }.ifEmpty { null }
@@ -128,6 +129,7 @@ data class Manifest(
                 null
             }
             return Manifest(
+                logo = obj["logo"].asCleanString()?.takeIf { it.startsWith("http") },
                 id = id,
                 version = version,
                 name = name,
@@ -222,12 +224,12 @@ data class CatalogDescriptor(
         val prettyType = type.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
         if (isYearCatalog()) {
             return when {
-                base.equals("New", ignoreCase = true) -> "New by Year · $prettyType"
-                !base.contains("year", ignoreCase = true) -> "$base (Year) · $prettyType"
-                else -> "$base · $prettyType"
+                base.equals("New", ignoreCase = true) -> "New by Year - $prettyType"
+                !base.contains("year", ignoreCase = true) -> "$base (Year) - $prettyType"
+                else -> "$base - $prettyType"
             }
         }
-        return "$base · $prettyType"
+        return "$base - $prettyType"
     }
 
     companion object {

@@ -66,12 +66,14 @@ class PhoneLoginE2E {
             E2E.phoneShot("phone-settings-signed-in")
         }
 
-        // 3. Launch MainActivity -> Library chip appears on phone board
+        // 3. Launch MainActivity -> the account's library shows in the Library tab
         ActivityScenario.launch(MainActivity::class.java).use { mainScenario ->
-            E2E.waitUntil(desc = "Library chip visible on phone board", onMain = false) {
+            mainScenario.onActivity { act -> E2E.findByTag(act.window.decorView, "nav:library")!!.performClick() }
+            E2E.waitUntil(desc = "synced library item in the Library tab", onMain = false) {
                 var hasLib = false
                 mainScenario.onActivity { act ->
-                    hasLib = E2E.findByTag(act.window.decorView, "chip:library") != null
+                    val grid = E2E.findByTag(act.window.decorView, "library:grid")
+                    hasLib = grid != null && E2E.findByTag(grid, "poster:${FakeStremio.SERIES_ID}") != null
                 }
                 hasLib
             }

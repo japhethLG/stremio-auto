@@ -24,7 +24,12 @@ class CarScreen(ctx: CarContext) : Screen(ctx), SurfaceCallback {
     val host: CarSurfaceHost = CarSurfaceHost(
         context = ctx,
         onInvalidateTemplate = { invalidate() },
+        onRequestSearch = { openSearch() },
     )
+
+    private fun openSearch() {
+        screenManager.push(CarSearchScreen(carContext) { query -> host.showSearch(query) })
+    }
 
     init {
         ctx.getCarService(AppManager::class.java).setSurfaceCallback(this)
@@ -77,9 +82,7 @@ class CarScreen(ctx: CarContext) : Screen(ctx), SurfaceCallback {
             .addActionMaybePinned(
                 Action.Builder()
                     .setIcon(icon(R.drawable.ic_search))
-                    .setOnClickListener {
-                        screenManager.push(CarSearchScreen(carContext) { query -> host.showSearch(query) })
-                    }
+                    .setOnClickListener { openSearch() }
                     .build(),
                 pin,
             )

@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import io.github.stremioauto.player.Gestures
+import io.github.stremioauto.ui.weight
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.playButtonBg
@@ -47,7 +48,7 @@ class RemoteBar(
         tag = "remote:title"
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 13.5f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         includeFontPadding = false
@@ -101,7 +102,7 @@ class RemoteBar(
     private val posTv = TextView(ctx).apply {
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 11f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         includeFontPadding = false
         text = "0:00"
     }
@@ -167,10 +168,10 @@ class RemoteBar(
         val card = LinearLayout(ctx).apply {
             orientation = VERTICAL
             background = roundedBg(
-                fillColor = Color.parseColor("#1A1731"),
+                fillColor = UiColors.SURFACE_ELEVATED,
                 radiusDp = 14,
                 context = ctx,
-                strokeColor = 0x457B5BF5,
+                strokeColor = UiColors.OUTLINE,
                 strokeDp = 1,
             )
             setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(6))

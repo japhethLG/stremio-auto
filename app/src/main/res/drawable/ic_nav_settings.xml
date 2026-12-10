@@ -1,0 +1,21 @@
+<!-- Gear. Drawn for this app, 24 dp, outlined for the bottom nav. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M18.86,10.61L21.53,10.85L21.53,13.15L18.86,13.39L17.83,15.87L19.55,17.93L17.93,19.55L15.87,17.83L13.39,18.86L13.15,21.53L10.85,21.53L10.61,18.86L8.13,17.83L6.07,19.55L4.45,17.93L6.17,15.87L5.14,13.39L2.47,13.15L2.47,10.85L5.14,10.61L6.17,8.13L4.45,6.07L6.07,4.45L8.13,6.17L10.61,5.14L10.85,2.47L13.15,2.47L13.39,5.14L15.87,6.17L17.93,4.45L19.55,6.07L17.83,8.13Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M12,9a3,3 0 1,0 0.001,0Z" />
+</vector>

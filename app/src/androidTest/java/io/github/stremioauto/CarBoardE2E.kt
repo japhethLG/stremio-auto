@@ -4,12 +4,16 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/**
+ * The car's browse UI, laid out like Stremio's landscape app: the left rail, Home's catalog rows
+ * (vertical scroll moves the list, horizontal scroll the row nearest the middle), SEE ALL into
+ * Discover's grid (which pages), and the full-width detail page with the rail hidden.
+ */
 @RunWith(AndroidJUnit4::class)
 class CarBoardE2E {
     private lateinit var fake: FakeStremio
@@ -28,55 +32,84 @@ class CarBoardE2E {
         fake.close()
     }
 
+    /** Call inside waitUntil (already on the main thread) or wrap in callOnMain. */
+    private fun visible(h: CarHarness, tag: String): Boolean =
+        E2E.findByTag(h.host.rootView, tag)?.isShown == true
+
     @Test
-    fun boardRendersScrollsPagesAndAdaptsToWidescreen() {
+    fun homeRowsRailDiscoverAndDetailOnBothScreens() {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
-        // Wait for fake catalog chips and posters
-        E2E.waitUntil(desc = "catalog chips and posters") {
-            E2E.findByTag(h.host.rootView, "chip:fake.addon.a:movie:top") != null &&
-                E2E.findByTag(h.host.rootView, "chip:fake.addon.a:series:top") != null &&
+        E2E.waitUntil(desc = "home rows with posters") {
+            E2E.findByTag(h.host.rootView, "row:fake.addon.a:movie:top") != null &&
                 E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
         }
+        assertTrue("rail shown on Home", E2E.callOnMain { visible(h, "car:rail") })
+        h.shot("car-home-800x480")
 
-        h.shot("car-board-800x480")
+        // Vertical scroll moves the list of rows.
+        val rows = E2E.callOnMain { E2E.findByTag(h.host.rootView, "home:rows") as RecyclerView }
+        E2E.runOnMain { h.host.scroll(0f, 260f) }
+        E2E.waitUntil(desc = "rows scrolled down") { rows.computeVerticalScrollOffset() > 0 }
+        E2E.runOnMain { rows.scrollToPosition(0) }
+        Thread.sleep(300)
 
-        // Vertical scroll moves the grid
-        val grid = E2E.callOnMain { E2E.findByTag(h.host.rootView, "board:grid") as RecyclerView }
-        val gm = grid.layoutManager as GridLayoutManager
-        val firstBefore = E2E.callOnMain { gm.findFirstVisibleItemPosition() }
-        E2E.runOnMain { h.host.scroll(0f, 500f) }
-        E2E.waitUntil(desc = "grid scrolled down") {
-            gm.findFirstVisibleItemPosition() > firstBefore
+        // Horizontal scroll moves the posters of the row nearest the middle.
+        repeat(3) { E2E.runOnMain { h.host.scroll(200f, 0f) } }
+        E2E.waitUntil(desc = "a poster row scrolled sideways") {
+            E2E.findAllByTagPrefix(h.host.rootView, "row_strip:")
+                .any { (it as RecyclerView).computeHorizontalScrollOffset() > 0 }
         }
 
-        // Scroll further to trigger paging beyond 20 items
+        // SEE ALL opens Discover on that catalog; its grid pages as it scrolls.
+        h.clickTag("see_all:fake.addon.a:movie:top")
+        E2E.waitUntil(desc = "discover grid") {
+            visible(h, "page:discover") && E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
+        }
+        assertTrue("rail shown on Discover", E2E.callOnMain { visible(h, "car:rail") })
+        h.shot("car-discover-800x480")
+        val grid = E2E.callOnMain { E2E.findByTag(h.host.rootView, "discover:grid") as RecyclerView }
         repeat(8) {
             E2E.runOnMain { h.host.scroll(0f, 600f) }
             Thread.sleep(150)
         }
-        E2E.waitUntil(desc = "paged beyond 20 items") {
-            (grid.adapter?.itemCount ?: 0) > 20
+        E2E.waitUntil(desc = "paged beyond 20 items") { (grid.adapter?.itemCount ?: 0) > 20 }
+
+        // The rail switches sections.
+        h.clickTag("rail:library")
+        E2E.waitUntil(desc = "library page") { visible(h, "page:library") }
+        h.clickTag("rail:home")
+        E2E.waitUntil(desc = "home page again") {
+            visible(h, "page:home") && E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}")?.isShown == true
         }
 
-        // Horizontal scroll moves the chips strip
-        val chips = E2E.callOnMain { E2E.findByTag(h.host.rootView, "board:chips") as RecyclerView }
-        E2E.runOnMain { h.host.scroll(180f, 0f) }
-        // Confirm chips RecyclerView is still intact & visible
-        assertNotNull(chips.adapter)
-        assertTrue((chips.adapter?.itemCount ?: 0) >= 2)
+        // Detail takes the full width: the rail hides, and comes back on Back.
+        h.clickTag("poster:${FakeStremio.MOVIE_ID}")
+        E2E.waitUntil(desc = "detail page") { visible(h, "page:detail") && E2E.findByTag(h.host.rootView, "stream:0") != null }
+        assertTrue("rail hidden on detail", E2E.callOnMain { !visible(h, "car:rail") })
+        h.shot("car-detail-800x480")
+        E2E.runOnMain { h.host.back() }
+        E2E.waitUntil(desc = "rail back on Home") { visible(h, "page:home") && visible(h, "car:rail") }
 
         h.close()
         harness = null
 
-        // Verify widescreen 1920x720 dpi 240 layout
+        // Widescreen 1920x720 @ 240dpi: more Discover columns, and the same split detail.
         val wide = CarHarness(1920, 720, 240).also { harness = it }
-        E2E.waitUntil(desc = "widescreen board posters") {
+        E2E.waitUntil(desc = "widescreen home posters") {
             E2E.findByTag(wide.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
         }
-        val wideGrid = E2E.callOnMain { E2E.findByTag(wide.host.rootView, "board:grid") as RecyclerView }
+        wide.shot("car-home-1920x720")
+        wide.clickTag("rail:discover")
+        E2E.waitUntil(desc = "widescreen discover grid") {
+            visible(wide, "page:discover") && E2E.findByTag(wide.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
+        }
+        val wideGrid = E2E.callOnMain { E2E.findByTag(wide.host.rootView, "discover:grid") as RecyclerView }
         val wideCols = E2E.callOnMain { (wideGrid.layoutManager as GridLayoutManager).spanCount }
         assertTrue("Expected >= 5 columns on 1920x720, got $wideCols", wideCols >= 5)
-        wide.shot("car-board-1920x720")
+        wide.shot("car-discover-1920x720")
+        wide.clickTag("poster:${FakeStremio.MOVIE_ID}")
+        E2E.waitUntil(desc = "widescreen detail") { visible(wide, "page:detail") && E2E.findByTag(wide.host.rootView, "stream:0") != null }
+        wide.shot("car-detail-1920x720")
     }
 }

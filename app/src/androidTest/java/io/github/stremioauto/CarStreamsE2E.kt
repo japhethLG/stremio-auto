@@ -33,11 +33,11 @@ class CarStreamsE2E {
     fun addonGroupingProxyHeadersTorrentAndDeadServerError() {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
+        // A movie's streams sit on its detail page, as in Stremio.
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
-        h.clickTag("detail:watch")
         E2E.waitUntil(desc = "grouped addon A and B headers") {
             E2E.findByTag(h.host.rootView, "addon_header:fake.addon.a") != null &&
-                E2E.findByTag(h.host.rootView, "stream:4") != null
+                E2E.findByTag(h.host.rootView, "stream:1") != null
         }
 
         // Scroll down to verify Addon B header is present in the list
@@ -46,10 +46,8 @@ class CarStreamsE2E {
             E2E.findByTag(h.host.rootView, "addon_header:fake.addon.b") != null
         }
         // Scroll back to find Proxy Header Stream (stream:4)
-        E2E.runOnMain { h.host.scroll(0f, -300f) }
-        E2E.waitUntil(desc = "proxy stream visible") {
-            E2E.findByTag(h.host.rootView, "stream:4") != null
-        }
+        E2E.runOnMain { h.host.scroll(0f, -2000f) }
+        h.scrollToTag("stream:4")
 
         // 1. Proxy Header Stream (requires X-Test: 1)
         fake.clearRequests()
@@ -68,10 +66,7 @@ class CarStreamsE2E {
         E2E.waitUntil(desc = "back to streams") { !h.host.inPlayer }
 
         // 2. Torrent stream -> hits /server/<hash>/0 and plays
-        E2E.runOnMain { h.host.scroll(0f, 400f) }
-        E2E.waitUntil(desc = "torrent stream row visible") {
-            E2E.findByTag(h.host.rootView, "stream:5") != null
-        }
+        h.scrollToTag("stream:5")
         h.shot("car-streams-torrent")
         fake.clearRequests()
         h.clickTag("stream:5")
@@ -86,14 +81,15 @@ class CarStreamsE2E {
 
         // 3. Dead streaming server -> greyed-out tag + error panel with "Choose another stream"
         E2E.runOnMain {
-            h.host.back()
-            h.host.back() // back to Detail
+            h.host.back() // player -> detail
+            h.host.back() // detail -> home
             AppGraph.get(E2E.targetCtx).settings.serverUrl = "http://127.0.0.1:1"
         }
-        E2E.waitUntil(desc = "on detail page") { E2E.findByTag(h.host.rootView, "detail:watch") != null }
-        h.clickTag("detail:watch")
+        E2E.waitUntil(desc = "back on home") { E2E.findByTag(h.host.rootView, "page:home")?.isShown == true }
+        // Not the Continue Watching copy (that resumes playback): the catalog row's poster opens the detail page.
+        h.clickTagIn("row:fake.addon.a:movie:top", "poster:${FakeStremio.MOVIE_ID}")
         E2E.waitUntil(desc = "streams reloaded") { E2E.findByTag(h.host.rootView, "stream:0") != null }
-        E2E.runOnMain { h.host.scroll(0f, 500f) }
+        h.scrollToTag("stream:5")
         E2E.waitUntil(desc = "greyed torrent row visible") {
             val row = E2E.findByTag(h.host.rootView, "stream:5")
             val badge = E2E.findByTag(h.host.rootView, "torrent_badge:5")
@@ -106,10 +102,10 @@ class CarStreamsE2E {
         }
         h.shot("car-streams-error")
 
-        // Tap "Choose another stream" -> returns to Streams
+        // Tap "Choose another stream" -> returns to the detail page's stream list
         h.clickTag("player:choose_stream")
         E2E.waitUntil(desc = "returned to streams from error panel") {
-            !h.host.inPlayer && E2E.findByTag(h.host.rootView, "page:streams") != null
+            !h.host.inPlayer && E2E.findByTag(h.host.rootView, "page:detail")?.isShown == true
         }
     }
 }

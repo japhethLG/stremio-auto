@@ -52,15 +52,15 @@ class PhoneAddonsE2E {
             }
         }
 
-        // 2. MainActivity board shows Addon D's catalog chip (scroll horizontal chips to reveal)
+        // 2. MainActivity's Home shows a row for Addon D's catalog (scroll the rows to reveal it)
         ActivityScenario.launch(MainActivity::class.java).use { mainScenario ->
-            E2E.waitUntil(desc = "Addon D catalog chip visible on board", onMain = false) {
+            E2E.waitUntil(desc = "Addon D catalog row on Home", onMain = false) {
                 var ok = false
                 mainScenario.onActivity { act ->
-                    val chips = E2E.findByTag(act.window.decorView, "board:chips") as? RecyclerView
-                    val count = chips?.adapter?.itemCount ?: 0
-                    if (count > 0) chips?.scrollToPosition(count - 1)
-                    ok = E2E.findByTag(act.window.decorView, "chip:fake.addon.d:movie:custom") != null
+                    val rows = E2E.findByTag(act.window.decorView, "home:rows") as? RecyclerView
+                    val count = rows?.adapter?.itemCount ?: 0
+                    if (count > 0) rows?.scrollToPosition(count - 1)
+                    ok = E2E.findByTag(act.window.decorView, "row:fake.addon.d:movie:custom") != null
                 }
                 ok
             }

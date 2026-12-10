@@ -2,7 +2,6 @@ package io.github.stremioauto.ui
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -10,10 +9,11 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.stremioauto.R
 import io.github.stremioauto.data.AddonDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,8 +41,9 @@ class AddonsPage(
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 13.5f
         isSingleLine = true
-        background = roundedBg(UiColors.SURFACE_ELEVATED, 10, ctx, strokeColor = UiColors.BORDER, strokeDp = 1)
-        setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
+        textSize = 14.5f
+        background = outlinedBg(ctx, 12)
+        setPadding(ctx.dp(14), ctx.dp(8), ctx.dp(14), ctx.dp(8))
     }
 
     private val statusTv = TextView(ctx).apply {
@@ -59,12 +60,12 @@ class AddonsPage(
         contentDescription = "Install addon"
         setTextColor(Color.WHITE)
         textSize = 13.5f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         isAllCaps = false
-        background = accentButtonBg(ctx, 10)
-        minimumHeight = ctx.dp(42)
-        minHeight = ctx.dp(42)
-        setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(8))
+        background = accentButtonBg(ctx, 24)
+        minimumHeight = ctx.dp(48)
+        minHeight = ctx.dp(48)
+        setPadding(ctx.dp(22), ctx.dp(4), ctx.dp(22), ctx.dp(4))
         setOnClickListener {
             val url = urlInput.text.toString().trim()
             statusTv.visibility = View.GONE
@@ -98,14 +99,11 @@ class AddonsPage(
         contentDescription = "Reset addons"
         setTextColor(UiColors.TEXT_PRIMARY)
         textSize = 13.5f
-        setTypeface(null, Typeface.BOLD)
+        weight(700)
         isAllCaps = false
-        background = pressableBg(
-            roundedBg(UiColors.SURFACE_ELEVATED, 12, ctx, strokeColor = UiColors.BORDER, strokeDp = 1),
-            12,
-            ctx,
-        )
-        minimumHeight = ctx.dp(44)
+        setTextColor(UiColors.TEXT_SECONDARY)
+        background = pressableBg(outlinedBg(ctx, 26), 26, ctx)
+        minimumHeight = ctx.dp(52)
         setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(10))
         setOnClickListener {
             repo.resetAddons()
@@ -114,35 +112,48 @@ class AddonsPage(
         }
     }
 
+    private var addonsCache: List<AddonDescriptor> = emptyList()
+    private var typeFilter = "all"
+    private val filterTabs = TabPills(ctx, navigator.config, "addons_filter:") { id ->
+        typeFilter = id
+        renderList()
+    }.apply {
+        set(listOf(TabPills.Tab("all", "All"), TabPills.Tab("movie", "Movies"), TabPills.Tab("series", "Series")), "all")
+    }
+
     private val scrollView = ScrollView(ctx).apply {
         clipToPadding = false
         val body = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(36))
+            setPadding(ctx.dp(14), ctx.dp(4), ctx.dp(14), ctx.dp(36))
 
-            // Install card
+            addView(filterTabs.view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = ctx.dp(14)
+            })
+
+            // Install from a URL: the official app does this by pasting into search.
             val installCard = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                background = cardBg(ctx, radiusDp = 14)
-                setPadding(ctx.dp(14), ctx.dp(14), ctx.dp(14), ctx.dp(14))
+                background = roundedBg(UiColors.SURFACE_ELEVATED, 16, ctx)
+                setPadding(ctx.dp(16), ctx.dp(14), ctx.dp(16), ctx.dp(16))
                 addView(TextView(ctx).apply {
-                    text = "Install Addon"
+                    text = "Add addon"
                     setTextColor(UiColors.TEXT_PRIMARY)
-                    textSize = 15.5f
-                    setTypeface(null, Typeface.BOLD)
+                    textSize = 17f
+                    weight(700)
                 })
                 addView(TextView(ctx).apply {
-                    text = "Supports manifest URLs, Torrentio configure links, and stremio://"
+                    text = "Paste a manifest URL, a Torrentio configure link or a stremio:// link"
                     setTextColor(UiColors.TEXT_MUTED)
-                    textSize = 12f
-                    setPadding(0, ctx.dp(3), 0, ctx.dp(10))
+                    textSize = 13.5f
+                    setPadding(0, ctx.dp(3), 0, ctx.dp(12))
                 })
                 val inputRow = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    addView(urlInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(addBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = ctx.dp(8)
+                    addView(urlInput, LinearLayout.LayoutParams(0, ctx.dp(48), 1f))
+                    addView(addBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ctx.dp(48)).apply {
+                        marginStart = ctx.dp(10)
                     })
                 }
                 addView(inputRow)
@@ -152,12 +163,8 @@ class AddonsPage(
                 bottomMargin = ctx.dp(16)
             })
 
-            addView(sectionHeader(ctx, "Installed Addons").apply {
-                setTextColor(UiColors.ACCENT_LIGHT)
-                setPadding(ctx.dp(4), 0, ctx.dp(4), ctx.dp(8))
-            })
             addView(listContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(resetBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            addView(resetBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(52)).apply {
                 topMargin = ctx.dp(8)
             })
         }
@@ -181,153 +188,153 @@ class AddonsPage(
             listContainer.addView(TextView(ctx).apply {
                 text = "Loading addons…"
                 setTextColor(UiColors.TEXT_SECONDARY)
-                textSize = 13.5f
+                textSize = 14.5f
                 setPadding(ctx.dp(4), ctx.dp(8), ctx.dp(4), ctx.dp(8))
             })
         }
         loadJob = scope.launch {
-            val addons = try {
+            addonsCache = try {
                 repo.addons(forceRefresh = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 navigator.app.settings.customAddons()
             }
-            listContainer.removeAllViews()
-            if (addons.isEmpty()) {
-                listContainer.addView(TextView(ctx).apply {
-                    text = "No addons installed. Paste a manifest URL above to add one."
-                    setTextColor(UiColors.TEXT_SECONDARY)
-                    textSize = 13.5f
-                    setPadding(ctx.dp(4), ctx.dp(10), ctx.dp(4), ctx.dp(10))
-                })
-                return@launch
-            }
-            addons.forEach { addon ->
-                listContainer.addView(buildAddonCard(addon))
-            }
+            renderList()
         }
     }
 
+    private fun renderList() {
+        listContainer.removeAllViews()
+        val shown = addonsCache.filter { typeFilter == "all" || typeFilter in it.manifest.types }
+        if (shown.isEmpty()) {
+            listContainer.addView(TextView(ctx).apply {
+                text = if (addonsCache.isEmpty()) "No addons installed. Paste a manifest URL above to add one." else "No addons for this type."
+                setTextColor(UiColors.TEXT_SECONDARY)
+                textSize = 14.5f
+                setPadding(ctx.dp(4), ctx.dp(10), ctx.dp(4), ctx.dp(10))
+            })
+            return
+        }
+        shown.forEach { listContainer.addView(buildAddonCard(it)) }
+    }
+
+    private fun typeNames(types: List<String>): String = types.distinct().joinToString(", ") { t ->
+        when (t.lowercase()) {
+            "movie" -> "Movies"
+            "series" -> "Series"
+            "channel" -> "Channels"
+            "tv" -> "TV"
+            else -> t.replaceFirstChar { it.uppercase() }
+        }
+    }
+
+    /** Stremio's addon card: icon tile, name with a tick, its types, the version, description, Uninstall. */
     private fun buildAddonCard(addon: AddonDescriptor): View {
         val m = addon.manifest
-        val initial = m.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "A"
         return LinearLayout(ctx).apply {
             tag = "addons:card:${m.id}"
             orientation = LinearLayout.VERTICAL
-            background = cardBg(ctx, radiusDp = 14)
-            setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(12), ctx.dp(12))
+            background = roundedBg(UiColors.SURFACE_ELEVATED, 16, ctx)
+            setPadding(ctx.dp(16), ctx.dp(16), ctx.dp(16), ctx.dp(16))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = ctx.dp(10) }
+            ).apply { bottomMargin = ctx.dp(16) }
 
-            val topRow = LinearLayout(ctx).apply {
+            val tile = FrameLayout(ctx).apply {
+                background = roundedBg(UiColors.SURFACE_ALT, 10, ctx)
+                clipToOutline = true
+                val fallback = ImageView(ctx).apply {
+                    setImageResource(R.drawable.ic_extension)
+                    setColorFilter(Color.WHITE)
+                }
+                addView(fallback, FrameLayout.LayoutParams(ctx.dp(30), ctx.dp(30), Gravity.CENTER))
+                if (!m.logo.isNullOrBlank()) {
+                    val img = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                    addView(img, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                    loadTransparent(img, m.logo, navigator.app.imageLoader) { ok ->
+                        fallback.visibility = if (ok) View.GONE else View.VISIBLE
+                    }
+                }
+            }
+            val nameRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-
-                // Leading monogram badge
-                val avatar = FrameLayout(ctx).apply {
-                    background = roundedBg(UiColors.BADGE_VIOLET_BG, 11, ctx, strokeColor = UiColors.BORDER_ACCENT, strokeDp = 1)
+                addView(TextView(ctx).apply {
+                    text = m.name
+                    setTextColor(UiColors.TEXT_PRIMARY)
+                    textSize = 18f
+                    weight(700)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    includeFontPadding = false
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { weight = 0f; width = LinearLayout.LayoutParams.WRAP_CONTENT })
+                addView(ImageView(ctx).apply {
+                    setImageResource(R.drawable.ic_check)
+                    setColorFilter(UiColors.TEXT_PRIMARY)
+                    background = ovalBg(UiColors.SURFACE_ALT)
+                    setPadding(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(5))
+                }, LinearLayout.LayoutParams(ctx.dp(26), ctx.dp(26)).apply { marginStart = ctx.dp(10) })
+                addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+                if (m.version.isNotBlank()) {
                     addView(TextView(ctx).apply {
-                        text = initial
-                        setTextColor(UiColors.ACCENT_LIGHT)
-                        textSize = 16f
-                        setTypeface(null, Typeface.BOLD)
-                        includeFontPadding = false
-                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-                }
-                addView(avatar, LinearLayout.LayoutParams(ctx.dp(38), ctx.dp(38)).apply {
-                    marginEnd = ctx.dp(12)
-                })
-
-                val titleCol = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(TextView(ctx).apply {
-                        text = m.name
-                        setTextColor(UiColors.TEXT_PRIMARY)
-                        textSize = 15f
-                        setTypeface(null, Typeface.BOLD)
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        includeFontPadding = false
+                        text = "v${m.version}"
+                        setTextColor(UiColors.TEXT_SECONDARY)
+                        textSize = 13.5f
+                        weight(700)
+                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = ctx.dp(8)
                     })
-                    if (m.version.isNotBlank()) {
-                        addView(TextView(ctx).apply {
-                            text = "v${m.version}"
-                            setTextColor(UiColors.TEXT_MUTED)
-                            textSize = 11.5f
-                            includeFontPadding = false
-                            setPadding(0, ctx.dp(2), 0, 0)
-                        })
-                    }
                 }
-                addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-                addView(Button(ctx).apply {
-                    tag = "addons:remove:${m.id}"
-                    text = "Remove"
-                    contentDescription = "Remove ${m.name}"
-                    setTextColor(UiColors.ERROR)
-                    textSize = 12f
-                    setTypeface(null, Typeface.BOLD)
-                    isAllCaps = false
-                    minimumHeight = ctx.dp(32)
-                    minHeight = ctx.dp(32)
-                    minimumWidth = 0
-                    minWidth = 0
-                    background = pressableBg(roundedBg(0x1FFF6B6B, 10, ctx), 10, ctx)
-                    setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4))
-                    setOnClickListener {
-                        repo.removeAddon(addon.transportUrl)
-                        loadAddons()
-                    }
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ctx.dp(32)).apply {
-                    marginStart = ctx.dp(8)
-                })
             }
-            addView(topRow)
+            val titleCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(ctx.dp(14), 0, 0, 0)
+                addView(nameRow)
+                val types = typeNames(m.types)
+                if (types.isNotBlank()) {
+                    addView(TextView(ctx).apply {
+                        text = types
+                        setTextColor(UiColors.TEXT_SECONDARY)
+                        textSize = 15f
+                        setPadding(0, ctx.dp(6), 0, 0)
+                    })
+                }
+            }
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(tile, LinearLayout.LayoutParams(ctx.dp(50), ctx.dp(50)))
+                addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            })
 
             if (m.description.isNotBlank()) {
                 addView(TextView(ctx).apply {
                     text = m.description
                     setTextColor(UiColors.TEXT_SECONDARY)
-                    textSize = 12.5f
-                    maxLines = 2
+                    textSize = 15f
+                    maxLines = 3
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, ctx.dp(8), 0, 0)
+                    setPadding(0, ctx.dp(16), 0, 0)
                 })
             }
 
-            val resources = m.parsedResources().map { it.name }.distinct().take(5)
-            val types = m.types.distinct().take(4)
-            if (resources.isNotEmpty() || types.isNotEmpty()) {
-                val pillsRow = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
+            addView(TextView(ctx).apply {
+                tag = "addons:remove:${m.id}"
+                text = "Uninstall"
+                contentDescription = "Uninstall ${m.name}"
+                setTextColor(UiColors.TEXT_MUTED)
+                textSize = 15f
+                weight(700)
+                gravity = Gravity.CENTER
+                background = pressableBg(outlinedBg(ctx, 26), 26, ctx)
+                setOnClickListener {
+                    repo.removeAddon(addon.transportUrl)
+                    loadAddons()
                 }
-                resources.forEach { r ->
-                    pillsRow.addView(
-                        pillBadge(ctx, r.replaceFirstChar { it.uppercase() }, UiColors.BADGE_VIOLET_BG, UiColors.BADGE_VIOLET_TEXT, 10f, radiusDp = 7, padHDp = 7, padVDp = 3),
-                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = ctx.dp(5)
-                        },
-                    )
-                }
-                types.forEach { t ->
-                    pillsRow.addView(
-                        pillBadge(ctx, t.replaceFirstChar { it.uppercase() }, UiColors.BADGE_CYAN_BG, UiColors.BADGE_CYAN_TEXT, 10f, radiusDp = 7, padHDp = 7, padVDp = 3),
-                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = ctx.dp(5)
-                        },
-                    )
-                }
-                val pillsScroll = HorizontalScrollView(ctx).apply {
-                    isHorizontalScrollBarEnabled = false
-                    setPadding(0, ctx.dp(9), 0, 0)
-                    addView(pillsRow)
-                }
-                addView(pillsScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ctx.dp(50)).apply {
+                topMargin = ctx.dp(18)
+            })
         }
     }
 

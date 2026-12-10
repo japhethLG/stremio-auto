@@ -42,20 +42,20 @@ Running the real Android Auto host (`com.google.android.projection.gearhead`) on
 
 All mocked E2E tests run against `FakeStremio` (an in-process `MockWebServer` on `127.0.0.1` serving fake Stremio API responses including `/api/datastorePut`, addons A/B/C/D with genre catalog extras and cast/director metadata, Range-capable Media3 test videos, SRT subtitles, streaming server endpoints, and generated PNG posters):
 
-1. `CarBoardE2E`: Non-blank rendering at 800×480 and 1920×720, catalog chips, vertical/horizontal scrolling, pagination beyond 20 items, widescreen column count.
+1. `CarBoardE2E`: The car's Stremio layout at 800×480 and 1920×720: left rail on section roots, Home's catalog rows (vertical scroll moves the list, horizontal scroll the nearest row that can move), SEE ALL into Discover, grid paging beyond 20 items, widescreen column count, and the full-width split detail page with the rail hidden.
 2. `CarPlaybackE2E`: Poster -> Detail -> Watch -> Streams -> playback advancing, `MediaSession` state & metadata, `MediaService.isForeground` + Android 15 `hasAudioFocus`, deterministic overlay tap-to-show/hide (including split-screen `visibleArea` margin tap and capacitive jitter-scroll tap), speed & aspect cycling, in-overlay Audio & Subtitles Track Picker open/close (`car-player-tracks-800x480.png`), double-tap +10 s seek, pause toggle, Back to Streams, and real non-blank video frame rendering.
 3. `CarFormatsE2E`: `USAGE_MEDIA` + `AUDIO_CONTENT_TYPE_MOVIE` + full-volume + active `MediaSession` checks, MKV embedded SRT + external Addon B SRT track selection, plus AC3 MP4 and DTS MKV decoding via Jellyfin FFmpeg (`EXTENSION_RENDERER_MODE_ON` fallback) with valid `audioSessionId`.
 4. `CarStreamsE2E`: Addon A/B stream grouping, custom `proxyHeaders` (`X-Test: 1`), torrent routing to `/server/<hash>/0`, and dead streaming server badge + error panel recovery.
-5. `CarSeriesE2E`: Season chips (Specials last), S1E3 playback -> 5 s countdown -> autoplay S2E1 using matching `bingeGroup` addon, and autoplay-off returning to Detail.
-6. `ResumeE2E`: Play -> seek -> pause -> Continue Watching chip appears -> reopen resumes from saved position.
+5. `CarSeriesE2E`: Season pills (Specials last), S1E3 playback -> 5 s countdown -> autoplay S2E1 using matching `bingeGroup` addon, and autoplay-off returning to Detail.
+6. `ResumeE2E`: Play -> seek -> pause -> the movie heads Home's Continue Watching row -> tapping it resumes from the saved position.
 7. `CarSessionE2E`: `CarScreen` `NavigationTemplate`, `SurfaceCallback`, `SurfaceContainer` rendering, `CarSearchScreen` submission, and `CarLink.pending` consumption on attach.
 8. `MediaControlsE2E`: `MediaController` driving play, pause, custom −10/+10 actions, and `skipToNext` episode switching.
-9. `PhoneLoginE2E`: Wrong password error mapping, valid sign-in, account-only Addon C sync, Library chip on phone board, and sign-out.
-10. `PhoneAddonsE2E`: Adding custom Addon D by URL in Settings, verifying its catalog chip on the board, removing it, and error handling on a 404 manifest URL.
+9. `PhoneLoginE2E`: Wrong password error mapping, valid sign-in, account-only Addon C sync, the synced library item in the phone's Library tab, and sign-out.
+10. `PhoneAddonsE2E`: Adding custom Addon D by URL in Settings, verifying its catalog row on Home, removing it, and error handling on a 404 manifest URL.
 11. `PhoneBrowseRemoteE2E`: Phone search -> detail -> stream tap queues pending with waiting message -> attaching `CarHarness` auto-plays -> phone `RemoteBar` controls +10 s and pause on the car player.
 12. `BuiltInTorrentE2E`: Real multi-file BitTorrent streaming through the bundled pure-Kotlin `BuiltInServerController` + `StremioServer` against a loopback tracker + seeder on the Android 15 emulator — verifies torrent rows are enabled (not greyed out), plays `sample.mp4` (`fileIdx=1`) with verified non-blank video frame (`car-builtin-torrent.png`), and auto-selects `long_1080p_lowbitrate.mp4` (`fileIdx=null` -> `-1`) with +10 s double-tap HTTP `206` Range seeking.
-13. `UiFeaturesE2E`: Car genre filtering (`Sci-Fi` / `All`), Detail Library & Watched toggles + Library chip verification, Streams addon filter tabs (`Addon B` / `All`), plus Phone 4-tab bottom navigation (`Board` / `Discover` / `Library` / `Addons`) and installing Addon D directly from `AddonsPage` (`phone-discover.png`, `phone-addons-page.png`).
-14. `LiveSmokeE2E` (opt-in via `LIVE=1`): Runs the live Cinemeta board + detail flow on-device (best run on a real phone or an emulator with unrestricted external Cloudflare connectivity; on headless emulators where netsim drops Cloudflare packets, use `./gradlew :app:testDebugUnitTest -Dlive=1` instead).
+13. `UiFeaturesE2E`: Car Discover dropdowns (genre `Sci-Fi` / `All genres`, year, year + genre, the per-year catalog with no "All years"), Detail Library & Watched toggles, the detail page's addon tabs (`Addon B` / `All`), the saved movie in Library, plus the phone's bottom navigation and Discover / Library dropdowns and installing Addon D directly from `AddonsPage` (`phone-discover.png`, `phone-addons-page.png`).
+14. `LiveSmokeE2E` (opt-in via `LIVE=1`): Runs the live Cinemeta Home rows + detail flow on-device (best run on a real phone or an emulator with unrestricted external Cloudflare connectivity; on headless emulators where netsim drops Cloudflare packets, use `./gradlew :app:testDebugUnitTest -Dlive=1` instead).
 
 ## Performance & Screen-Off Profiling
 

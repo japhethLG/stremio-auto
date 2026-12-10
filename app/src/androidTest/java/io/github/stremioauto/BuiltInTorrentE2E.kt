@@ -118,9 +118,8 @@ class BuiltInTorrentE2E {
 
         val h = CarHarness(800, 480, 160).also { harness = it }
 
-        // Open movie -> Streams
+        // Open the movie: its streams are listed on the detail page
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
-        h.clickTag("detail:watch")
         E2E.waitUntil(timeoutMs = 15_000L, desc = "built-in torrent stream rows visible and enabled") {
             val row0 = E2E.findByTag(h.host.rootView, "stream:0")
             val row1 = E2E.findByTag(h.host.rootView, "stream:1")

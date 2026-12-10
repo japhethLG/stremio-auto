@@ -83,7 +83,7 @@ class AddonClientTest {
         )
         val board = AddonClient.boardCatalogs(listOf(a))
         assertEquals(listOf("cat:movie:top", "cat:series:legacyBoard"), board.map { it.key })
-        assertEquals("Popular · Movie", board[0].label)
+        assertEquals("Popular - Movie", board[0].label)
 
         val search = AddonClient.searchCatalogs(listOf(a))
         assertEquals(
@@ -113,8 +113,8 @@ class AddonClientTest {
             listOf("com.linvo.cinemeta:movie:top", "com.linvo.cinemeta:movie:year", "com.linvo.cinemeta:series:year"),
             board.map { it.key },
         )
-        assertEquals("New by Year · Movie", board[1].label)
-        assertEquals("New by Year · Series", board[2].label)
+        assertEquals("New by Year - Movie", board[1].label)
+        assertEquals("New by Year - Series", board[2].label)
         assertTrue(board[1].catalog.isYearCatalog())
         assertFalse(board[0].catalog.isYearCatalog())
         assertEquals(listOf("2026", "2025", "2024"), board[1].catalog.yearOptions())

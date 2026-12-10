@@ -1,0 +1,14 @@
+<!-- Puzzle piece. Drawn for this app, 24 dp, outlined for the bottom nav. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M9,6V5A2,2 0 0,1 13,5V6H17A1,1 0 0,1 18,7V10.5H19A2,2 0 0,1 19,14.5H18V19A1,1 0 0,1 17,20H6A1,1 0 0,1 5,19V7A1,1 0 0,1 6,6Z" />
+</vector>

@@ -9,3 +9,10 @@ MediaSession remote bar pattern, and Play Store installer check were adapted fro
 Third-party libraries include AndroidX Car App Library, AndroidX Media3 (Apache-2.0),
 Jellyfin Media3 FFmpeg Decoder, OkHttp (Apache-2.0), Coil (Apache-2.0), and
 Kotlinx Serialization/Coroutines (Apache-2.0).
+
+The UI font is Plus Jakarta Sans, Copyright 2020 The Plus Jakarta Sans Project Authors
+(https://github.com/tokotype/PlusJakartaSans), licensed under the SIL Open Font License 1.1
+(app/src/main/assets/licenses/PlusJakartaSans-OFL.txt).
+
+The interface is laid out after Stremio's own apps (stremio.com) so it feels familiar; Stremio Auto
+is not affiliated with Stremio, and its logo mark and artwork are its own.

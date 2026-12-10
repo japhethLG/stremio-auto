@@ -32,9 +32,9 @@ class LiveSmokeE2E {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
         try {
-            E2E.waitUntil(timeoutMs = 25_000L, desc = "real Cinemeta board loaded >= 10 posters") {
-                val grid = E2E.findByTag(h.host.rootView, "board:grid") as? RecyclerView
-                (grid?.adapter?.itemCount ?: 0) >= 10 &&
+            E2E.waitUntil(timeoutMs = 25_000L, desc = "real Cinemeta Home rows loaded with posters") {
+                val strip = E2E.findAllByTagPrefix(h.host.rootView, "row_strip:").firstOrNull() as? RecyclerView
+                (strip?.adapter?.itemCount ?: 0) >= 5 &&
                     E2E.findAllByTagPrefix(h.host.rootView, "poster:").isNotEmpty()
             }
         } catch (t: Throwable) {
@@ -59,7 +59,7 @@ class LiveSmokeE2E {
         h.clickTag(firstPosterTag)
         E2E.waitUntil(timeoutMs = 20_000L, desc = "real Cinemeta detail loaded") {
             E2E.findByTag(h.host.rootView, "page:detail") != null &&
-                (E2E.findByTag(h.host.rootView, "detail:watch") != null ||
+                (E2E.findByTag(h.host.rootView, "streams:addon_filters") != null ||
                     E2E.findByTag(h.host.rootView, "detail:seasons") != null)
         }
         h.shot("live-cinemeta-detail")

@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import io.github.stremioauto.AppGraph
 import io.github.stremioauto.CarLink
 import io.github.stremioauto.MediaService
@@ -24,9 +25,11 @@ import io.github.stremioauto.player.CarPlayer
 import io.github.stremioauto.player.Gestures
 import io.github.stremioauto.player.SessionBridge
 import io.github.stremioauto.server.BuiltInServerController
+import io.github.stremioauto.ui.BrowseTab
 import io.github.stremioauto.ui.Navigator
 import io.github.stremioauto.ui.UiConfig
 import io.github.stremioauto.ui.UiModeKind
+import io.github.stremioauto.ui.dp
 import kotlin.math.hypot
 
 /**
@@ -37,6 +40,7 @@ import kotlin.math.hypot
 class CarSurfaceHost(
     context: Context,
     private val onInvalidateTemplate: () -> Unit = {},
+    private val onRequestSearch: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val app = AppGraph.get(appContext)
@@ -49,6 +53,8 @@ class CarSurfaceHost(
     var rootView: FrameLayout? = null
         private set
     private var browseContainer: FrameLayout? = null
+    private var browseShell: View? = null
+    private var rail: CarRail? = null
     var navigator: Navigator? = null
         private set
     var player: CarPlayer? = null
@@ -192,14 +198,25 @@ class CarSurfaceHost(
         val pCtx = pres.context
         val root = FrameLayout(pCtx).apply { tag = "car:root" }
         val browse = FrameLayout(pCtx).apply { tag = "car:browse" }
+        val carRail = CarRail(pCtx, onSearch = { onRequestSearch() }, onTab = { tab -> navigator?.openTab(tab) })
+        val shell = LinearLayout(pCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(carRail.view, LinearLayout.LayoutParams(pCtx.dp(84), LinearLayout.LayoutParams.MATCH_PARENT))
+            addView(browse, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        }
 
         val uiConfig = UiConfig(
             kind = UiModeKind.CAR,
             onStream = { req -> play(req) },
-            onStackChanged = { onInvalidateTemplate() },
+            onStackChanged = {
+                updateRail()
+                onInvalidateTemplate()
+            },
         )
+        rail = carRail
         val nav = Navigator(pCtx, browse, uiConfig, app)
-        nav.openBoard()
+        navigator = nav
+        nav.openTab(BrowseTab.HOME)
 
         val pp = PlayerPage(
             ctx = pCtx,
@@ -213,12 +230,13 @@ class CarSurfaceHost(
         pp.view.visibility = View.GONE
         pp.overlay.setOnClickListener { pp.toggleOverlay() }
 
-        root.addView(browse, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(shell, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         root.addView(pp.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         rootView = root
         browseContainer = browse
-        navigator = nav
+        browseShell = shell
+        updateRail()
         playerPage = pp
         presentation = pres
 
@@ -227,7 +245,7 @@ class CarSurfaceHost(
         pres.show()
 
         if (liveBgRequest != null) {
-            browseContainer?.visibility = View.GONE
+            browseShell?.visibility = View.GONE
             pp.view.visibility = View.VISIBLE
             pp.reattachActivePlayback(liveBgRequest)
         } else if (activeRequest != null) {
@@ -274,7 +292,7 @@ class CarSurfaceHost(
 
     fun play(request: PlayRequest) {
         val pp = playerPage ?: return
-        browseContainer?.visibility = View.GONE
+        browseShell?.visibility = View.GONE
         pp.view.visibility = View.VISIBLE
         pp.start(request)
         onInvalidateTemplate()
@@ -283,7 +301,7 @@ class CarSurfaceHost(
     private fun exitPlayer(popToDetail: Boolean) {
         val pp = playerPage ?: return
         pp.view.visibility = View.GONE
-        browseContainer?.visibility = View.VISIBLE
+        browseShell?.visibility = View.VISIBLE
         sessionBridge?.clearPlayback()
         if (popToDetail && navigator?.current?.pageId == "streams") {
             navigator?.pop()
@@ -306,7 +324,17 @@ class CarSurfaceHost(
             playerPage?.stopAndSave()
             exitPlayer(popToDetail = false)
         }
-        navigator?.popToRoot()
+        navigator?.openTab(BrowseTab.HOME)
+    }
+
+    /** The rail shows on section roots (Home, Discover, Library, search) and hides on detail pages. */
+    private fun updateRail() {
+        val r = rail ?: return
+        val nav = navigator ?: return
+        val cur = nav.current
+        val show = nav.depth <= 1 || cur?.pageId == "search"
+        r.view.visibility = if (show) View.VISIBLE else View.GONE
+        r.select(nav.currentTab)
     }
 
     fun showSearch(query: String) {
@@ -462,6 +490,8 @@ class CarSurfaceHost(
         displaySize = null
         rootView = null
         browseContainer = null
+        browseShell = null
+        rail = null
     }
 
     fun release() {
