@@ -73,3 +73,24 @@ workflow's signer check refuses to publish it.
 
 `./gradlew :app:assembleRelease` still works with `signing/keystore.properties` and
 `signing/release.jks` (both gitignored), and writes `StremioAuto.apk`.
+
+## Testing an update
+
+An update can only be tested end to end with two releases that both have the updater:
+
+1. Install the older release with KingInstaller (pick the APK with its **Select APK** button: a
+   `file://` path from `adb` gives "There was a problem parsing the package").
+2. Publish a newer release (`gh workflow run release.yml --ref main`).
+3. Open the app: the banner offers the new version (the first check runs at once after an
+   install). **Update** → the download → KingInstaller opens with it → **Install as king**.
+4. Compare the install source before and after:
+
+   ```sh
+   adb shell dumpsys package io.github.stremioauto | grep -E "PackageName=|packageSource="
+   ```
+
+   An update through the banner should leave the same record as a manual KingInstaller install.
+   Which installer that record names depends on KingInstaller's method on that phone (its
+   classic method is recorded as the Play Store only on some phones; others need Shizuku or
+   root). Android Auto shows the app only when it says `com.android.vending`, which the app's
+   own install warning checks too.
