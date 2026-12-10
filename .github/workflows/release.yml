@@ -76,7 +76,10 @@ jobs:
       - name: Check the APK
         run: |
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          signer="$("$BT/apksigner" verify --print-certs StremioAuto.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --verbose --print-certs StremioAuto.apk | tee apksigner.txt
+          # the first signer's certificate digest, whatever apksigner's exact wording
+          signer="$(grep -iE 'certificate SHA-256 digest' apksigner.txt | head -1 | awk '{print $NF}' | tr 'A-F' 'a-f' | tr -d ':')"
           if [ "$signer" != "$SIGNER_SHA256" ]; then
             echo "::error::StremioAuto.apk is signed by $signer, not the release key"; exit 1
           fi
