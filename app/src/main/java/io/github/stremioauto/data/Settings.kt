@@ -100,6 +100,21 @@ class Settings(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(KEY_TORRENT_WARNED, false)
         set(value) { prefs.edit().putBoolean(KEY_TORRENT_WARNED, value).apply() }
 
+    /** When the app last asked GitHub for a newer release (ms since epoch): see Updates. */
+    var updateCheckedAt: Long
+        get() = prefs.getLong(KEY_UPDATE_CHECKED_AT, 0L)
+        set(value) { prefs.edit().putLong(KEY_UPDATE_CHECKED_AT, value).apply() }
+
+    /** The release found by the last check, as its version.json, until it is installed or skipped. */
+    var updateFound: String?
+        get() = prefs.getString(KEY_UPDATE_FOUND, null)
+        set(value) { prefs.edit().putString(KEY_UPDATE_FOUND, value).apply() }
+
+    /** The versionCode the user said not to offer again (the banner's X). */
+    var updateSkippedCode: Int
+        get() = prefs.getInt(KEY_UPDATE_SKIPPED, 0)
+        set(value) { prefs.edit().putInt(KEY_UPDATE_SKIPPED, value).apply() }
+
     fun customAddons(): List<AddonDescriptor> {
         val raw = prefs.getString(KEY_CUSTOM_ADDONS, null) ?: return emptyList()
         return parseAddonList(raw)
@@ -216,6 +231,9 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_LIMIT_CAR_720P = "limit_car_video_720p"
         const val KEY_INSTALL_IGNORED_AT = "install_ignored_at"
         const val KEY_TORRENT_WARNED = "torrent_server_warned"
+        const val KEY_UPDATE_CHECKED_AT = "update_checked_at"
+        const val KEY_UPDATE_FOUND = "update_found"
+        const val KEY_UPDATE_SKIPPED = "update_skipped_code"
         const val KEY_CUSTOM_ADDONS = "custom_addons"
         const val KEY_REMOVED_ADDONS = "removed_addons"
         const val KEY_CACHED_ACCOUNT_ADDONS = "cached_account_addons"

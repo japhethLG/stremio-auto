@@ -30,13 +30,15 @@ Google Play does not allow video apps on Android Auto, and Android Auto hides na
 
 ### Option 1: Install with KingInstaller (Recommended)
 
-1. Download or build `StremioAuto.apk`.
+1. Download `StremioAuto.apk` from the [latest release](https://github.com/japhethLG/stremio-auto/releases/latest) (or build it).
 2. Install [KingInstaller](https://github.com/fcaronte/KingInstaller/releases) on your phone.
 3. Open KingInstaller, select `StremioAuto.apk`, and tap **Install as king**.
    - Try the default method first (all extra toggles off).
    - If Android Auto still hides the app (common on newer Android/Pixel/Samsung builds), enable KingInstaller's **Shizuku** method (using [Shizuku](https://shizuku.rikka.app/) over Wireless Debugging) or **Root** method on rooted devices.
    - Note: avoid `adb install -i com.android.vending` on Android Auto 14+, as Android Auto rejects installs whose requester is `com.android.shell`.
 4. Open **Stremio Auto** on your phone to sign in and configure addons, then connect to Android Auto and launch **Stremio Auto** from the car's app grid.
+
+**Updates:** when a new release is out, the app shows *Stremio Auto 0.N is available*. **Update** downloads it, checks it, and opens it in KingInstaller: choose **Install as king** again, so Android Auto keeps showing the app. Your sign-in and settings are kept. See [docs/releasing.md](docs/releasing.md).
 
 ### Option 2: Android Auto Developer Settings (Unknown Sources)
 
@@ -84,6 +86,10 @@ tools/check.sh
 tools/e2e.sh BuiltInTorrentE2E
 ```
 
+### Releases
+
+Releases are built, signed and published by GitHub Actions (**Actions › Release › Run workflow**, or `gh workflow run release.yml --ref main`); CI runs the unit tests on every push and pull request. See [docs/releasing.md](docs/releasing.md).
+
 ### Release Signing Keystore
 
 Release builds are signed using `signing/release.jks` and `signing/keystore.properties` (both gitignored; falls back to the debug keystore if absent). **Back up `signing/release.jks` and `signing/keystore.properties` safely** so future APK updates can install cleanly over existing installs.
@@ -101,6 +107,7 @@ The automated E2E suite runs on a headless `google_apis` emulator without a real
 - [docs/architecture.md](docs/architecture.md) — module/package architecture, car projection pipeline, audio routing, and playback flow.
 - [docs/performance.md](docs/performance.md) — screen-off heating investigation, `yt-auto` vs. BitTorrent/Media3 root causes, battery toggles, and before/after benchmarks.
 - [docs/testing.md](docs/testing.md) — unit tests, differential parity suite vs original `server.js`, all 14 instrumented E2E suites, and emulator testing strategy.
+- [docs/releasing.md](docs/releasing.md) — the release workflow, version.json, and how installed apps update through KingInstaller.
 
 ## Credits
 

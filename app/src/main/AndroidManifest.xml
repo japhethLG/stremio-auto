@@ -50,6 +50,17 @@
             </intent-filter>
         </service>
 
+        <!-- Downloaded updates, handed to KingInstaller (Updates.kt). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
+
         <!-- Navigation category: the only Android Auto category granted a raw Surface to draw on. -->
         <service
             android:name=".car.StremioCarAppService"

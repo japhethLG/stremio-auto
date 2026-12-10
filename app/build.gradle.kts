@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -96,11 +97,12 @@ tasks.withType<Test>().configureEach {
         systemProperty("origServer", origServerFile.absolutePath)
     }
     System.getProperty("origServer")?.let { systemProperty("origServer", it) }
-    val defaultNode = listOf(
-        "/Users/japhethgofredo/.nvm/versions/node/v24.22.1/bin/node",
-        "/usr/local/bin/node",
-        "/opt/homebrew/bin/node",
-    ).firstOrNull { file(it).exists() }
+    // node for the parity suite: on PATH (CI), else the newest nvm install, else Homebrew's
+    val onPath = System.getenv("PATH").orEmpty().split(File.pathSeparator)
+        .map { File(it, "node") }.firstOrNull { it.canExecute() }?.absolutePath
+    val fromNvm = File(System.getProperty("user.home"), ".nvm/versions/node").listFiles()
+        ?.map { File(it, "bin/node") }?.filter { it.canExecute() }?.maxByOrNull { it.parentFile.parentFile.name }?.absolutePath
+    val defaultNode = onPath ?: fromNvm ?: listOf("/usr/local/bin/node", "/opt/homebrew/bin/node").firstOrNull { file(it).exists() }
     val nodePath = System.getProperty("nodeBin") ?: defaultNode
     if (nodePath != null) {
         systemProperty("nodeBin", nodePath)

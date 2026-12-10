@@ -1,0 +1,127 @@
+# Releases the app: Actions › Release › Run workflow (on main).
+#
+# Tests, builds StremioAuto.apk signed with the release key (from the repository's secrets),
+# checks it, and publishes it as GitHub release v0.<commits> with version.json, which
+# installed apps read to offer the update (app: Updates.kt). See docs/releasing.md.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write # the release and its tag
+    env:
+      # The release key's certificate (CN=Stremio Auto). Installed apps only accept updates
+      # signed with it: anything else (e.g. the debug key, if a secret is missing) stops here.
+      SIGNER_SHA256: 9ce2aef222d656ea8515541ae6c04e20734a5cde014935a03f06ff669d087edb
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # versionCode is the commit count
+
+      - name: Version
+        id: version
+        run: |
+          code="$(git rev-list --count HEAD)"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=0.$code" >> "$GITHUB_OUTPUT"
+          echo "tag=v0.$code" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v0.$code" >/dev/null; then
+            echo "::error::v0.$code is already released: commit something first"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true # a release never writes the cache CI uses
+
+      - name: Release key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!v}" ] || { echo "::error::secret for $v is missing"; exit 1; }
+          done
+          mkdir -p signing
+          printf '%s' "$KEYSTORE_B64" | base64 -d > signing/release.jks
+          printf 'storeFile=signing/release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > signing/keystore.properties
+
+      - name: Stremio's server.js, for the parity suite
+        run: tools/fetch-orig-server.sh
+
+      - name: Test and build
+        run: ./gradlew --console=plain :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Check the APK
+        run: |
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          signer="$("$BT/apksigner" verify --print-certs StremioAuto.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          if [ "$signer" != "$SIGNER_SHA256" ]; then
+            echo "::error::StremioAuto.apk is signed by $signer, not the release key"; exit 1
+          fi
+          badging="$("$BT/aapt2" dump badging StremioAuto.apk | head -1)"
+          echo "$badging"
+          echo "$badging" | grep -q "versionCode='${{ steps.version.outputs.code }}'" \
+            || { echo "::error::versionCode isn't ${{ steps.version.outputs.code }}"; exit 1; }
+
+      - name: version.json and notes
+        env:
+          CODE: ${{ steps.version.outputs.code }}
+          NAME: ${{ steps.version.outputs.name }}
+        run: |
+          prev="$(git describe --tags --abbrev=0 --match 'v0.*' HEAD 2>/dev/null || true)"
+          if [ -n "$prev" ]; then git log --no-merges --format='%s' "$prev..HEAD"; else git log --no-merges --format='%s' -n 15; fi \
+            | head -20 > notes.txt
+          python3 - <<'PY'
+          import hashlib, json, os
+          apk = "StremioAuto.apk"
+          data = open(apk, "rb").read()
+          notes = [l.strip() for l in open("notes.txt") if l.strip()]
+          info = {
+              "versionCode": int(os.environ["CODE"]),
+              "versionName": os.environ["NAME"],
+              "size": len(data),
+              "sha256": hashlib.sha256(data).hexdigest(),
+              "apk": apk,
+              "notes": notes[:10],
+          }
+          json.dump(info, open("version.json", "w"), separators=(",", ":"))
+          with open("notes.md", "w") as f:
+              f.write("Install or update with KingInstaller (Install as king) so Android Auto shows the app.\n\n")
+              f.write("".join(f"- {n}\n" for n in notes) or "- (no changes listed)\n")
+              f.write(f"\nSHA-256 of StremioAuto.apk: `{info['sha256']}`\n")
+          print(json.dumps(info))
+          PY
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" StremioAuto.apk version.json \
+            --target "$GITHUB_SHA" --title "Stremio Auto ${{ steps.version.outputs.name }}" \
+            --notes-file notes.md --latest
+
+      - name: Remove the key
+        if: always()
+        run: rm -f signing/release.jks signing/keystore.properties

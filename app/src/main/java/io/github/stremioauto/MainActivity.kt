@@ -21,6 +21,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.ui.BrowseTab
 import io.github.stremioauto.ui.DetailPage
@@ -62,6 +63,8 @@ class MainActivity : Activity() {
     private lateinit var searchInput: EditText
 
     private var signInBannerDismissed = false
+    private var updateOffer: ReleaseInfo? = null
+    private var updateDownloading = false
     private val navTabViews = mutableMapOf<BrowseTab, Pair<ImageView, TextView>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -272,6 +275,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshBanners()
+        checkForUpdate()
         remoteBar.refreshNow()
         updateChrome()
         navigator.current?.onShown()
@@ -309,6 +313,23 @@ class MainActivity : Activity() {
 
     private fun showPrimaryIdleBanner() {
         bannersContainer.removeAllViews()
+        updateOffer?.let { offer ->
+            bannersContainer.addView(
+                makeBanner(
+                    tagName = "banner:update",
+                    accentColor = UiColors.ACCENT_LIGHT,
+                    text = "Stremio Auto ${offer.versionName} is available",
+                    actionLabel = "Update",
+                    onAction = { installUpdate(offer) },
+                    onDismiss = {
+                        app.settings.updateSkippedCode = offer.versionCode
+                        updateOffer = null
+                        refreshBanners()
+                    },
+                ),
+            )
+            return
+        }
         if (!app.account.isSignedIn && !signInBannerDismissed) {
             bannersContainer.addView(
                 makeBanner(
@@ -350,6 +371,40 @@ class MainActivity : Activity() {
                     },
                 ),
             )
+        }
+    }
+
+    /** Asks GitHub for a newer release (Updates: at most every few hours) and shows it in the banner. */
+    private fun checkForUpdate() {
+        scope.launch {
+            val offer = Updates.check(app)
+            if (offer?.versionCode != updateOffer?.versionCode) {
+                updateOffer = offer
+                refreshBanners()
+            }
+        }
+    }
+
+    /**
+     * Downloads the update and hands it to KingInstaller, whose "Install as king" keeps the app
+     * visible in Android Auto. Without KingInstaller (or when anything fails) the release page opens.
+     */
+    private fun installUpdate(offer: ReleaseInfo) {
+        if (updateDownloading) return
+        val releasePage = Intent(Intent.ACTION_VIEW, Uri.parse(Updates.RELEASES_PAGE))
+        if (!InstallCheck.isKingInstalled(this)) {
+            runCatching { startActivity(releasePage) }
+            return
+        }
+        updateDownloading = true
+        Toast.makeText(this, "Downloading Stremio Auto ${offer.versionName}…", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val apk = runCatching { Updates.download(cacheDir, app.http, offer) }.getOrNull()
+            updateDownloading = false
+            if (apk == null || !Updates.openInKingInstaller(this@MainActivity, apk)) {
+                Toast.makeText(this@MainActivity, "Couldn't get the update to KingInstaller: opening the release page", Toast.LENGTH_LONG).show()
+                runCatching { startActivity(releasePage) }
+            }
         }
     }
 
