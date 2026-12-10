@@ -38,7 +38,7 @@ Google Play does not allow video apps on Android Auto, and Android Auto hides na
    - Note: avoid `adb install -i com.android.vending` on Android Auto 14+, as Android Auto rejects installs whose requester is `com.android.shell`.
 4. Open **Stremio Auto** on your phone to sign in and configure addons, then connect to Android Auto and launch **Stremio Auto** from the car's app grid.
 
-**Updates:** when a new release is out, the app shows *Stremio Auto 0.N is available*. **Update** downloads it, checks it, and opens it in KingInstaller: choose **Install as king** again, so Android Auto keeps showing the app. Your sign-in and settings are kept. See [docs/releasing.md](docs/releasing.md).
+**Updates:** the app checks for a new release every time it opens and every 15 minutes in the background. When one is out it shows *Stremio Auto 0.N is available* (and a notification, if you allow them); **Settings › Updates › Check for updates** checks right away. **Update** downloads it, checks it, and opens it in KingInstaller: choose **Install as king** again, so Android Auto keeps showing the app. Your sign-in and settings are kept. See [docs/releasing.md](docs/releasing.md).
 
 ### Option 2: Android Auto Developer Settings (Unknown Sources)
 

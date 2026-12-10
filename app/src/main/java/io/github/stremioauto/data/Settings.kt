@@ -115,6 +115,16 @@ class Settings(private val prefs: SharedPreferences) {
         get() = prefs.getInt(KEY_UPDATE_SKIPPED, 0)
         set(value) { prefs.edit().putInt(KEY_UPDATE_SKIPPED, value).apply() }
 
+    /** The versionCode a notification was last posted for: each release is announced once. */
+    var updateNotifiedCode: Int
+        get() = prefs.getInt(KEY_UPDATE_NOTIFIED, 0)
+        set(value) { prefs.edit().putInt(KEY_UPDATE_NOTIFIED, value).apply() }
+
+    /** Whether the app has asked for the notification permission (asked once, at first launch). */
+    var notificationsAsked: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)
+        set(value) { prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, value).apply() }
+
     fun customAddons(): List<AddonDescriptor> {
         val raw = prefs.getString(KEY_CUSTOM_ADDONS, null) ?: return emptyList()
         return parseAddonList(raw)
@@ -234,6 +244,8 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_UPDATE_CHECKED_AT = "update_checked_at"
         const val KEY_UPDATE_FOUND = "update_found"
         const val KEY_UPDATE_SKIPPED = "update_skipped_code"
+        const val KEY_UPDATE_NOTIFIED = "update_notified_code"
+        const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
         const val KEY_CUSTOM_ADDONS = "custom_addons"
         const val KEY_REMOVED_ADDONS = "removed_addons"
         const val KEY_CACHED_ACCOUNT_ADDONS = "cached_account_addons"

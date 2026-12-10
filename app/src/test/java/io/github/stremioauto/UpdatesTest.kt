@@ -50,12 +50,20 @@ class UpdatesTest {
         )
     }
 
-    @Test fun checksAtMostEverySixHours() {
-        val h = 60L * 60 * 1000
-        assertTrue(Updates.dueForCheck(now = 10 * h, checkedAt = 0))
-        assertFalse(Updates.dueForCheck(now = 10 * h, checkedAt = 5 * h))
-        assertTrue(Updates.dueForCheck(now = 11 * h, checkedAt = 5 * h))
-        assertTrue(Updates.dueForCheck(now = 1 * h, checkedAt = 5 * h)) // the clock went back
+    @Test fun checksOnEveryOpenButNotTwiceInAMinute() {
+        val s = 1000L
+        assertTrue(Updates.dueForCheck(now = 600 * s, checkedAt = 0))
+        assertFalse(Updates.dueForCheck(now = 600 * s, checkedAt = 590 * s))
+        assertTrue(Updates.dueForCheck(now = 650 * s, checkedAt = 590 * s))
+        assertTrue(Updates.dueForCheck(now = 100 * s, checkedAt = 590 * s)) // the clock went back
+        assertTrue(Updates.dueForCheck(now = 600 * s, checkedAt = 599 * s, gapMs = 0)) // the background check
+    }
+
+    @Test fun announcesEachReleaseOnce() {
+        val r = Updates.parse(info(code = 20))!!
+        assertTrue(Updates.shouldNotify(r, notifiedCode = 0))
+        assertTrue(Updates.shouldNotify(r, notifiedCode = 19))
+        assertFalse(Updates.shouldNotify(r, notifiedCode = 20))
     }
 
     @Test fun sha256OfAFile() {

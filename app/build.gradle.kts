@@ -8,7 +8,9 @@ plugins {
     kotlin("plugin.serialization")
 }
 
-val commits = runCatching {
+// versionCode = the commit count (-PversionCode=N: a test build of another version, e.g. an older one
+// to try an update with)
+val commits = providers.gradleProperty("versionCode").map { it.toInt() }.orNull ?: runCatching {
     providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
 }.getOrDefault(1).coerceAtLeast(1)
 
@@ -130,6 +132,7 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(kotlin("test"))

@@ -3,9 +3,11 @@ package io.github.stremioauto
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.session.MediaController
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
@@ -21,7 +23,6 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.ui.BrowseTab
 import io.github.stremioauto.ui.DetailPage
@@ -64,12 +65,15 @@ class MainActivity : Activity() {
 
     private var signInBannerDismissed = false
     private var updateOffer: ReleaseInfo? = null
-    private var updateDownloading = false
     private val navTabViews = mutableMapOf<BrowseTab, Pair<ImageView, TextView>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = AppGraph.get(this)
+        if (!BuildConfig.DEBUG) {
+            Updates.schedule(this)
+            askForNotificationsOnce()
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -374,12 +378,13 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Asks GitHub for a newer release (Updates: at most every few hours) and shows it in the banner. */
+    /** Asks GitHub for a newer release (Updates: on every open, at most once a minute) and shows it in the banner. */
     private fun checkForUpdate() {
         // Debug builds are another package (.debug): a release would install beside them, not over them.
         if (BuildConfig.DEBUG) return
         scope.launch {
             val offer = Updates.check(app)
+            if (offer != null) Updates.cancelNotification(this@MainActivity) // the banner says it now
             if (offer?.versionCode != updateOffer?.versionCode) {
                 updateOffer = offer
                 refreshBanners()
@@ -387,27 +392,17 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Downloads the update and hands it to KingInstaller, whose "Install as king" keeps the app
-     * visible in Android Auto. Without KingInstaller (or when anything fails) the release page opens.
-     */
+    /** Update notifications need this on Android 13+; asked once, at first launch. */
+    private fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || app.settings.notificationsAsked) return
+        app.settings.notificationsAsked = true
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+    }
+
     private fun installUpdate(offer: ReleaseInfo) {
-        if (updateDownloading) return
-        val releasePage = Intent(Intent.ACTION_VIEW, Uri.parse(Updates.RELEASES_PAGE))
-        if (!InstallCheck.isKingInstalled(this)) {
-            runCatching { startActivity(releasePage) }
-            return
-        }
-        updateDownloading = true
-        Toast.makeText(this, "Downloading Stremio Auto ${offer.versionName}…", Toast.LENGTH_SHORT).show()
-        scope.launch {
-            val apk = runCatching { Updates.download(cacheDir, app.http, offer) }.getOrNull()
-            updateDownloading = false
-            if (apk == null || !Updates.openInKingInstaller(this@MainActivity, apk)) {
-                Toast.makeText(this@MainActivity, "Couldn't get the update to KingInstaller: opening the release page", Toast.LENGTH_LONG).show()
-                runCatching { startActivity(releasePage) }
-            }
-        }
+        scope.launch { Updates.install(this@MainActivity, app, offer) }
     }
 
     private fun makeBanner(

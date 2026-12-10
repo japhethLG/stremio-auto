@@ -332,6 +332,10 @@ class SettingsActivity : Activity() {
         })
         body.addView(playbackCard)
 
+        // 5. Updates
+        body.addView(sectionTitle("Updates", R.drawable.ic_check_circle))
+        body.addView(updatesCard())
+
         // Driving safety notice card
         body.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -350,6 +354,75 @@ class SettingsActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(body) }
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+    }
+
+    /**
+     * The installed version and "Check for updates", which asks GitHub now (Updates.checkNow). When a
+     * newer release is out the button becomes "Update to 0.N", the same install as the home banner.
+     */
+    private fun updatesCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(14))
+        }
+        card.addView(TextView(this).apply {
+            tag = "settings:version"
+            text = "Stremio Auto ${BuildConfig.VERSION_NAME}" + if (BuildConfig.DEBUG) " (debug build)" else ""
+            setTextColor(UiColors.TEXT_PRIMARY)
+            textSize = 14f
+            weight(700)
+        })
+        val status = TextView(this).apply {
+            tag = "settings:update_status"
+            text = if (BuildConfig.DEBUG) {
+                "Releases install as a separate app beside a debug build."
+            } else {
+                "Checked automatically, but you can ask now."
+            }
+            setTextColor(UiColors.TEXT_SECONDARY)
+            textSize = 12.5f
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        card.addView(status)
+        var found: ReleaseInfo? = null
+        var checking = false
+        lateinit var button: Button
+        button = primaryButton("Check for updates", "settings:check_updates") {
+            found?.let { info ->
+                scope.launch { Updates.install(this@SettingsActivity, app, info) }
+                return@primaryButton
+            }
+            if (checking) return@primaryButton
+            checking = true
+            button.alpha = 0.6f
+            status.setTextColor(UiColors.TEXT_SECONDARY)
+            status.text = "Checking…"
+            scope.launch {
+                val result = Updates.checkNow(app)
+                checking = false
+                button.alpha = 1f
+                when (result) {
+                    is Updates.ManualResult.Available -> {
+                        found = result.info
+                        status.setTextColor(UiColors.BADGE_GREEN_TEXT)
+                        status.text = "● ${result.info.versionName} is available" +
+                            (result.info.notes.firstOrNull()?.let { ": $it" } ?: "")
+                        button.text = "Update to ${result.info.versionName}"
+                        button.contentDescription = button.text
+                    }
+                    is Updates.ManualResult.UpToDate -> {
+                        status.setTextColor(UiColors.TEXT_SECONDARY)
+                        status.text = "You're on the latest version (${result.latest.versionName})."
+                    }
+                    Updates.ManualResult.Failed -> {
+                        status.setTextColor(UiColors.ERROR)
+                        status.text = "Couldn't reach GitHub. Check your connection and try again."
+                    }
+                }
+            }
+        }
+        card.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        return card
     }
 
     private fun renderAccountSection() {

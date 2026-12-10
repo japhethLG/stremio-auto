@@ -39,9 +39,10 @@ sequenceDiagram
   participant App as Stremio Auto (phone)
   participant GH as GitHub releases
   participant King as KingInstaller
-  App->>GH: GET releases/latest/download/version.json (at most every 6 h)
+  App->>GH: GET releases/latest/download/version.json (every open, and every 15 min in the background)
   GH-->>App: versionCode, sha256, size
   Note over App: newer and not skipped → banner "Stremio Auto 0.N is available"
+  Note over App: found in the background → notification, once per release
   App->>GH: Update: GET releases/download/v0.N/StremioAuto.apk
   Note over App: size and SHA-256 must match version.json
   App->>King: open the APK (FileProvider, read-only)
@@ -52,7 +53,20 @@ sequenceDiagram
   recorded installer, and Android Auto hides navigation apps the Play Store didn't install
   (`InstallCheck.kt`). KingInstaller's **Install as king** keeps `com.android.vending`.
 - Without KingInstaller, or when the download fails, **Update** opens the release page instead.
-- The banner's **X** skips that version. Code: `Updates.kt`; the banner is in `MainActivity.kt`.
+- **When it checks.** Every time the app is opened (but not twice within a minute), and every
+  15 minutes in the background through WorkManager (`UpdateWorker`, only with a network; Android
+  may stretch that while the phone sleeps). A release found in the background posts a
+  notification, once per release; tapping it opens the app, where the banner is.
+- **Notifications** need permission on Android 13+: the app asks once, at first launch. If it's
+  refused, the banner still shows the update whenever the app is opened.
+- **Settings › Updates** shows the installed version. **Check for updates** asks GitHub right
+  away, and says the result: up to date, couldn't reach GitHub, or *0.N is available* with an
+  **Update to 0.N** button (the same install as the banner). It also offers a version that was
+  skipped from the banner again.
+- The banner's **X** skips that version. Code: `Updates.kt`; the banner is in `MainActivity.kt`,
+  the manual check in `SettingsActivity.kt`.
+- Debug builds (`io.github.stremioauto.debug`) never check on their own: a release would install
+  beside them, not over them.
 - `version.json` is fetched as a plain release download, not through `api.github.com`, which
   allows only 60 requests an hour per IP address.
 
@@ -94,3 +108,31 @@ An update can only be tested end to end with two releases that both have the upd
    classic method is recorded as the Play Store only on some phones; others need Shizuku or
    root). Android Auto shows the app only when it says `com.android.vending`, which the app's
    own install warning checks too.
+
+### Without publishing a release
+
+`-PversionCode` builds a release that looks older than the published one, so the published
+release is offered to it:
+
+```sh
+./gradlew :app:assembleRelease -PversionCode=10
+adb install -r -d app/build/outputs/apk/release/app-release.apk
+```
+
+- **Banner:** open the app.
+- **Settings:** Settings › Updates › **Check for updates** → *0.N is available* → **Update to 0.N**
+  opens KingInstaller.
+- **Notification:** WorkManager won't run periodic work early, so the first run happens at
+  launch and the next one is 15 minutes later. To see it sooner, background the app and on the
+  emulator (as root) move the clock forward, then force the job:
+
+  ```sh
+  adb root && adb shell settings put global auto_time 0
+  adb shell date @$(( $(adb shell date +%s | tr -d '\r') + 960 ))
+  adb shell cmd jobscheduler run -f -n androidx.work.systemjobscheduler io.github.stremioauto <job id>
+  adb shell settings put global auto_time 1 && adb unroot
+  ```
+
+  The job id is in `adb shell dumpsys jobscheduler | grep stremioauto`.
+
+Uninstall the fake old build afterwards (`adb uninstall io.github.stremioauto`).
