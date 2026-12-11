@@ -11,11 +11,13 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -25,13 +27,22 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import io.github.stremioauto.MediaService
+import io.github.stremioauto.data.MetaDetail
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.Playable
 import io.github.stremioauto.data.Settings
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamResolver
 import io.github.stremioauto.data.SubtitleItem
+import io.github.stremioauto.offline.DownloadSourceKind
+import io.github.stremioauto.offline.DownloadStartResult
+import io.github.stremioauto.offline.DownloadStatus
+import io.github.stremioauto.offline.HttpProgressiveDataSource
+import io.github.stremioauto.offline.OfflineDownloadManager
+import io.github.stremioauto.offline.PromotableHttpDataSource
+import io.github.stremioauto.offline.PromotableHttpSession
 import io.github.stremioauto.server.BuiltInServerController
+import java.io.File
 
 data class TrackChoice(
     val id: String,
@@ -47,6 +58,7 @@ class CarPlayer(
     context: Context,
     private val settings: Settings,
     private val isCarPlayback: Boolean = true,
+    private val downloads: OfflineDownloadManager? = null,
 ) {
     interface Listener {
         fun onStateChanged(playbackState: Int, isPlaying: Boolean) {}
@@ -162,11 +174,20 @@ class CarPlayer(
         private set
     var playbackSpeed: Float = 1.0f
         private set
+    @Volatile var isPlayingOffline: Boolean = false
+        private set
+    @Volatile var activeDownloadId: String? = null
+        private set
+    @Volatile private var lastKnownBufferedAheadMs: Long = 0L
+    @Volatile private var lastKnownPlaying: Boolean = false
+    private var promotableHttpSession: PromotableHttpSession? = null
+    private var lastExternalSubtitles: List<SubtitleItem> = emptyList()
 
     val isPlaying: Boolean get() = exoPlayer.isPlaying
     val playbackState: Int get() = exoPlayer.playbackState
     val positionMs: Long get() = exoPlayer.currentPosition.coerceAtLeast(0L)
     val durationMs: Long get() = exoPlayer.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
+    fun bufferedAheadMs(): Long = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
 
     private var ticking = false
     private var carMaxWidth = 0
@@ -177,6 +198,8 @@ class CarPlayer(
             if (!ticking) return
             val pos = positionMs
             val dur = durationMs
+            lastKnownBufferedAheadMs = (exoPlayer.bufferedPosition - pos).coerceAtLeast(0L)
+            lastKnownPlaying = exoPlayer.isPlaying
             listeners.toList().forEach { it.onPositionTick(pos, dur) }
             mainHandler.postDelayed(this, 500L)
         }
@@ -203,6 +226,8 @@ class CarPlayer(
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            lastKnownPlaying = exoPlayer.isPlaying
+            lastKnownBufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
             if (playbackState == Player.STATE_READY) {
                 lastError = null
                 if (exoPlayer.playWhenReady && !hasAudioFocus && (MediaService.isForeground || !isCarPlayback)) {
@@ -221,6 +246,8 @@ class CarPlayer(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            lastKnownPlaying = isPlaying
+            lastKnownBufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
             if (isPlaying) {
                 mainHandler.removeCallbacks(idlePauseRunnable)
                 startTicking()
@@ -317,10 +344,49 @@ class CarPlayer(
     fun play(
         request: PlayRequest,
         externalSubtitles: List<SubtitleItem> = emptyList(),
-        serverUrl: String = settings.serverUrl,
+        serverUrl: String = settings.testServerUrlOverride.orEmpty(),
     ) {
+        detachPromotableSession()
         currentRequest = request
         lastError = null
+        isPlayingOffline = false
+        activeDownloadId = null
+        lastExternalSubtitles = externalSubtitles
+        lastKnownBufferedAheadMs = 0L
+        lastKnownPlaying = false
+
+        val offlineRecord = downloads?.findPlayable(request.videoId, request.streamJson)
+        val completedFile = offlineRecord?.takeIf { it.status == DownloadStatus.COMPLETED }
+            ?.mediaPath?.let { File(it) }?.takeIf { it.isFile }
+
+        if (completedFile != null) {
+            isPlayingOffline = true
+            activeDownloadId = offlineRecord.id
+            val fileUri = Uri.fromFile(completedFile)
+            currentPlayable = Playable(url = fileUri.toString(), headers = emptyMap(), mimeTypeHint = null, needsServer = false)
+            applyLanguagePreferences()
+            applyVideoCap()
+            mainHandler.removeCallbacks(idlePauseRunnable)
+
+            val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
+                .setDataSourceFactory(DefaultDataSource.Factory(appContext))
+            val itemBuilder = MediaItem.Builder().setUri(fileUri)
+            val localSubs = offlineRecord.subtitles.mapNotNull { sub ->
+                val f = File(sub.localPath)
+                if (!f.isFile) return@mapNotNull null
+                MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f))
+                    .setMimeType(sub.mimeType)
+                    .setLanguage(sub.lang.ifBlank { "und" })
+                    .setLabel(sub.label)
+                    .build()
+            }
+            if (localSubs.isNotEmpty()) {
+                itemBuilder.setSubtitleConfigurations(localSubs)
+            }
+            prepareAndStartExo(mediaSourceFactory, itemBuilder.build(), request)
+            return
+        }
+
         val stream = StreamItem.fromRawJson(request.streamJson)
         if (stream == null) {
             val msg = "Invalid stream data"
@@ -338,7 +404,7 @@ class CarPlayer(
         currentPlayable = playable
         applyLanguagePreferences()
         applyVideoCap()
-        if (playable.needsServer && settings.useBuiltInServer) {
+        if (playable.needsServer && settings.testServerUrlOverride == null) {
             stream.infoHash?.takeIf { it.isNotBlank() }?.let { BuiltInServerController.onPlaybackStarted(it) }
         }
         mainHandler.removeCallbacks(idlePauseRunnable)
@@ -350,28 +416,94 @@ class CarPlayer(
         if (playable.headers.isNotEmpty()) {
             httpFactory.setDefaultRequestProperties(playable.headers)
         }
+
+        val isHls = playable.mimeTypeHint == MimeTypes.APPLICATION_M3U8 ||
+            playable.url.contains(".m3u8", ignoreCase = true)
+
+        val progressiveHttpStore = if (
+            !playable.needsServer &&
+            !isHls &&
+            offlineRecord != null &&
+            offlineRecord.sourceKind == DownloadSourceKind.HTTP &&
+            offlineRecord.isPlayablePartial
+        ) {
+            downloads.ensureHttpStoreForWatch(offlineRecord.id)
+        } else {
+            null
+        }
+
+        val dataSourceFactory = when {
+            progressiveHttpStore != null && offlineRecord != null -> {
+                activeDownloadId = offlineRecord.id
+                HttpProgressiveDataSource.Factory(
+                    store = progressiveHttpStore,
+                    fallbackFactory = httpFactory,
+                    mediaUri = Uri.parse(playable.url),
+                )
+            }
+            !playable.needsServer && !isHls && playable.url.startsWith("http", ignoreCase = true) -> {
+                val session = PromotableHttpSession(playable.url, playable.headers)
+                promotableHttpSession = session
+                downloads?.onOnlinePlaybackStarted(request.videoId)
+                PromotableHttpDataSource.Factory(httpFactory, session)
+            }
+            else -> {
+                if (playable.needsServer && offlineRecord != null && offlineRecord.sourceKind == DownloadSourceKind.TORRENT) {
+                    activeDownloadId = offlineRecord.id
+                } else {
+                    downloads?.onOnlinePlaybackStarted(request.videoId)
+                }
+                httpFactory
+            }
+        }
+
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
-            .setDataSourceFactory(httpFactory)
+            .setDataSourceFactory(dataSourceFactory)
 
         val itemBuilder = MediaItem.Builder().setUri(Uri.parse(playable.url))
         if (!playable.mimeTypeHint.isNullOrBlank()) {
             itemBuilder.setMimeType(playable.mimeTypeHint)
         }
-        if (externalSubtitles.isNotEmpty()) {
-            val subConfigs = externalSubtitles.map { sub ->
-                val lang = sub.lang.ifBlank { "und" }
-                val label = if (sub.addonName.isNotBlank()) "$lang (${sub.addonName})" else lang
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setMimeType(StreamResolver.subtitleMimeType(sub.url))
-                    .setLanguage(lang)
-                    .setLabel(label)
-                    .build()
+        val subConfigs = buildList {
+            if (externalSubtitles.isNotEmpty()) {
+                for (sub in externalSubtitles) {
+                    val lang = sub.lang.ifBlank { "und" }
+                    val label = if (sub.addonName.isNotBlank()) "$lang (${sub.addonName})" else lang
+                    add(
+                        MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                            .setMimeType(StreamResolver.subtitleMimeType(sub.url))
+                            .setLanguage(lang)
+                            .setLabel(label)
+                            .build(),
+                    )
+                }
+            } else if (offlineRecord != null && offlineRecord.subtitles.isNotEmpty()) {
+                for (sub in offlineRecord.subtitles) {
+                    val f = File(sub.localPath)
+                    if (!f.isFile) continue
+                    add(
+                        MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f))
+                            .setMimeType(sub.mimeType)
+                            .setLanguage(sub.lang.ifBlank { "und" })
+                            .setLabel(sub.label)
+                            .build(),
+                    )
+                }
             }
+        }
+        if (subConfigs.isNotEmpty()) {
             itemBuilder.setSubtitleConfigurations(subConfigs)
         }
+        prepareAndStartExo(mediaSourceFactory, itemBuilder.build(), request)
+    }
 
+    private fun prepareAndStartExo(
+        mediaSourceFactory: DefaultMediaSourceFactory,
+        mediaItem: MediaItem,
+        request: PlayRequest,
+    ) {
         try {
-            val mediaSource = mediaSourceFactory.createMediaSource(itemBuilder.build())
+            val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
             exoPlayer.stop()
             exoPlayer.setMediaSource(mediaSource, request.startPositionMs.coerceAtLeast(0L))
             exoPlayer.setPlaybackSpeed(playbackSpeed)
@@ -390,6 +522,83 @@ class CarPlayer(
             val msg = t.message ?: "Unable to open stream"
             lastError = msg
             listeners.toList().forEach { it.onError(msg) }
+        }
+    }
+
+    fun canPromoteCurrentPlayback(): Boolean {
+        if (isPlayingOffline || currentRequest == null || currentPlayable == null || downloads == null) return false
+        if (activeDownloadId != null) return false
+        if (currentPlayable?.needsServer == true) {
+            return settings.testServerUrlOverride == null && currentTorrentInfo() != null
+        }
+        return promotableHttpSession != null
+    }
+
+    fun promoteCurrentPlayback(
+        meta: MetaDetail?,
+        allowCellular: Boolean = false,
+        queueForWifiIfMetered: Boolean = false,
+    ): DownloadStartResult {
+        val req = currentRequest ?: return DownloadStartResult.Unsupported("Nothing playing")
+        val dl = downloads ?: return DownloadStartResult.Unsupported("Downloads unavailable")
+        val activeSub = selectedExternalSubtitle()
+        val torrent = currentTorrentInfo()
+        val result = if (torrent != null && settings.testServerUrlOverride == null) {
+            dl.promoteTorrentMidWatch(
+                request = req,
+                meta = meta,
+                activeSubtitle = activeSub,
+                infoHash = torrent.first,
+                fileIdx = torrent.second,
+                allowCellular = allowCellular,
+                queueForWifiIfMetered = queueForWifiIfMetered,
+            )
+        } else {
+            val session = promotableHttpSession
+                ?: return DownloadStartResult.Unsupported("This stream cannot be promoted offline")
+            dl.promoteHttpMidWatch(
+                request = req,
+                meta = meta,
+                activeSubtitle = activeSub,
+                session = session,
+                bufferedAheadProvider = { lastKnownBufferedAheadMs },
+                isPlayingProvider = { lastKnownPlaying },
+                allowCellular = allowCellular,
+                queueForWifiIfMetered = queueForWifiIfMetered,
+            )
+        }
+        if (result is DownloadStartResult.Started) {
+            activeDownloadId = result.record.id
+        } else if (result is DownloadStartResult.AlreadyExists) {
+            activeDownloadId = result.record.id
+        }
+        return result
+    }
+
+    fun cancelActiveDownloadKeepWatching() {
+        val id = activeDownloadId ?: return
+        downloads?.cancelMidWatchKeepPlaying(id, promotableHttpSession)
+        activeDownloadId = null
+    }
+
+    private fun selectedExternalSubtitle(): SubtitleItem? {
+        if (lastExternalSubtitles.isEmpty()) return null
+        val selectedLabel = subtitleTracks().firstOrNull { !it.isOff && it.isSelected }?.label ?: return null
+        return lastExternalSubtitles.firstOrNull { sub ->
+            val lang = sub.lang.ifBlank { "und" }
+            selectedLabel.contains(lang, ignoreCase = true)
+        }
+    }
+
+    private fun detachPromotableSession() {
+        val prevId = activeDownloadId
+        val prevSession = promotableHttpSession
+        promotableHttpSession = null
+        if (prevSession != null) {
+            prevSession.detach()
+            if (prevId != null) {
+                downloads?.onMidWatchHttpDetached(prevId)
+            }
         }
     }
 
@@ -450,15 +659,20 @@ class CarPlayer(
         mainHandler.removeCallbacks(idlePauseRunnable)
         stopTicking()
         val prevHash = currentTorrentInfo()?.first
+        detachPromotableSession()
         exoPlayer.playWhenReady = false
         exoPlayer.stop()
         abandonAudioFocus()
         MediaService.stopPlaybackForeground(appContext)
         currentRequest = null
         currentPlayable = null
-        if (prevHash != null && settings.useBuiltInServer) {
+        isPlayingOffline = false
+        activeDownloadId = null
+        lastKnownPlaying = false
+        if (prevHash != null && settings.testServerUrlOverride == null) {
             BuiltInServerController.onPlaybackStopped(prevHash)
         }
+        downloads?.onPlaybackStopped()
     }
 
     fun audioTracks(): List<TrackChoice> {
@@ -560,14 +774,19 @@ class CarPlayer(
         mainHandler.removeCallbacks(idlePauseRunnable)
         stopTicking()
         val prevHash = currentTorrentInfo()?.first
+        detachPromotableSession()
         exoPlayer.removeListener(playerListener)
         abandonAudioFocus()
         MediaService.stopPlaybackForeground(appContext)
         exoPlayer.release()
         listeners.clear()
-        if (prevHash != null && settings.useBuiltInServer) {
+        isPlayingOffline = false
+        activeDownloadId = null
+        lastKnownPlaying = false
+        if (prevHash != null && settings.testServerUrlOverride == null) {
             BuiltInServerController.onPlaybackStopped(prevHash)
         }
+        downloads?.onPlaybackStopped()
     }
 
     companion object {

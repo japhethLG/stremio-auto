@@ -82,7 +82,7 @@ class CarSurfaceHost(
             }
             val torrentHash = player?.currentTorrentInfo()?.first
             MediaService.stopPlaybackForeground(appContext)
-            if (torrentHash != null && app.settings.useBuiltInServer) {
+            if (torrentHash != null && app.settings.testServerUrlOverride == null) {
                 BuiltInServerController.onPlaybackStopped(torrentHash)
             }
             teardownPresentationOnly()
@@ -179,7 +179,7 @@ class CarSurfaceHost(
         displaySize = size
 
         if (player == null) {
-            val p = CarPlayer(appContext, app.settings)
+            val p = CarPlayer(appContext, app.settings, downloads = app.downloads)
             player = p
             sessionBridge = SessionBridge(
                 context = appContext,
@@ -283,7 +283,7 @@ class CarSurfaceHost(
         } else {
             backgroundAudioOnly = false
             player?.pause()
-            if (app.settings.useBuiltInServer) {
+            if (app.settings.testServerUrlOverride == null) {
                 player?.currentTorrentInfo()?.first?.let { BuiltInServerController.onPlaybackPaused(it) }
             }
             ui.postDelayed(releaseDetachedDisplay, DETACH_GRACE_MS)

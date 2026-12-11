@@ -1,5 +1,6 @@
 package io.github.stremioauto.ui
 
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.text.TextUtils
@@ -7,9 +8,11 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 import io.github.stremioauto.R
 import io.github.stremioauto.data.AddonStreams
@@ -21,6 +24,10 @@ import io.github.stremioauto.data.StreamBadgeParser
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamSortMode
 import io.github.stremioauto.data.Video
+import io.github.stremioauto.offline.DownloadRecord
+import io.github.stremioauto.offline.DownloadStartResult
+import io.github.stremioauto.offline.DownloadStatus
+import io.github.stremioauto.offline.formatBytesShort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -41,6 +48,7 @@ class StreamsSection(
 ) {
     private val config = navigator.config
     private val repo = navigator.app.repository
+    private val downloads = navigator.app.downloads
 
     val videoId: String = meta.streamVideoId(video)
     private val alternateVideoIds: List<String> = meta.fallbackStreamVideoIds(videoId)
@@ -48,6 +56,7 @@ class StreamsSection(
 
     private sealed class Row {
         data class Header(val title: String, val tagId: String) : Row()
+        data class OfflineEntry(val record: DownloadRecord) : Row()
         data class Entry(
             val stream: StreamItem,
             val addonName: String,
@@ -68,6 +77,16 @@ class StreamsSection(
     private var sortMode = StreamSortMode.DEFAULT
     private val rows = mutableListOf<Row>()
     private var job: Job? = null
+    private val downloadsListener: () -> Unit = {
+        rebuildRows(resetScroll = false)
+    }
+
+    init {
+        downloads.addListener(downloadsListener)
+        scope.coroutineContext[Job]?.invokeOnCompletion {
+            downloads.removeListener(downloadsListener)
+        }
+    }
 
     /** Fires after rows change, so a car pane can reset its scroll on a new filter. */
     var onRowsChanged: (resetScroll: Boolean) -> Unit = {}
@@ -151,9 +170,19 @@ class StreamsSection(
                     val hasTorrents = partial.groups.any { g -> g.streams.any { it.isTorrent } }
                     if (hasTorrents && !serverCheckStarted) {
                         serverCheckStarted = true
-                        serverCheckJob = scope.launch {
-                            serverReachable = repo.isStreamingServerReachable()
-                            if (loadedGroups.isNotEmpty()) rebuildRows(resetScroll = false)
+                        if (navigator.app.settings.testServerUrlOverride != null) {
+                            serverCheckJob = scope.launch {
+                                serverReachable = repo.isStreamingServerReachable()
+                                if (loadedGroups.isNotEmpty()) rebuildRows(resetScroll = false)
+                            }
+                        } else {
+                            // Built-in server is always available; lazily ensure started when torrent streams exist
+                            serverCheckJob = scope.launch {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching { navigator.app.settings.effectiveServerUrl(ctx) }
+                                }
+                            }
+                            serverReachable = true
                         }
                     }
                     if (partial.groups.isNotEmpty()) {
@@ -167,7 +196,7 @@ class StreamsSection(
                 loadedGroups = result.groups
                 updateTabs()
                 rebuildRows(resetScroll = false)
-                if (rows.none { it is Row.Entry }) {
+                if (rows.none { it is Row.Entry || it is Row.OfflineEntry }) {
                     val msg = when {
                         result.queriedAddonCount == 0 ->
                             "No stream addons installed for this title.\nInstall one (e.g. Torrentio) in Addons on your phone."
@@ -180,7 +209,10 @@ class StreamsSection(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                setStatus(StatusKind.ERROR, t.message ?: "Failed to load streams")
+                rebuildRows(resetScroll = false)
+                if (rows.none { it is Row.OfflineEntry }) {
+                    setStatus(StatusKind.ERROR, t.message ?: "Failed to load streams")
+                }
             }
         }
     }
@@ -213,6 +245,12 @@ class StreamsSection(
     private fun rebuildRows(resetScroll: Boolean) {
         rows.clear()
         if (selectedAddon == FILTER_ALL) {
+            val offlineRec = downloads.findPlayable(videoId)
+            if (offlineRec != null) {
+                val hdr = if (offlineRec.status == DownloadStatus.COMPLETED) "Offline" else "Downloading"
+                rows.add(Row.Header(hdr, "offline_header"))
+                rows.add(Row.OfflineEntry(offlineRec))
+            }
             val remembered = repo.progress.get(videoId)
             val rememberedStream = remembered?.streamJson?.let { StreamItem.fromRawJson(it) }
             if (rememberedStream != null) {
@@ -263,32 +301,110 @@ class StreamsSection(
         onRowsChanged(resetScroll)
     }
 
-    private fun pick(entry: Row.Entry) {
+    private fun buildPlayRequest(entry: Row.Entry, startPositionMs: Long): PlayRequest {
         val raw = entry.stream.rawJsonString()
-        val resumeMs = repo.progress.resumePositionMs(videoId, raw)
         val seriesVideos = if (meta.videos.isNotEmpty()) {
             meta.orderedVideos().map { SeriesVideoRef(it.id, it.fullLabel()) }
         } else {
             emptyList()
         }
-        if (entry.stream.isTorrent && !entry.serverReachable) {
-            navigator.app.settings.torrentServerWarned = true
-        }
-        config.onStream(
-            PlayRequest(
-                metaId = meta.id,
-                type = meta.type,
-                videoId = videoId,
-                name = meta.name.ifBlank { meta.id },
-                poster = meta.poster,
-                episodeLabel = episodeLabel,
-                streamJson = raw,
-                addonName = entry.addonName,
-                addonId = entry.addonId,
-                startPositionMs = resumeMs,
-                seriesVideos = seriesVideos,
-            ),
+        return PlayRequest(
+            metaId = meta.id,
+            type = meta.type,
+            videoId = videoId,
+            name = meta.name.ifBlank { meta.id },
+            poster = meta.poster,
+            episodeLabel = episodeLabel,
+            streamJson = raw,
+            addonName = entry.addonName,
+            addonId = entry.addonId,
+            startPositionMs = startPositionMs,
+            seriesVideos = seriesVideos,
         )
+    }
+
+    private fun pick(entry: Row.Entry) {
+        val raw = entry.stream.rawJsonString()
+        val resumeMs = repo.progress.resumePositionMs(videoId, raw)
+        config.onStream(buildPlayRequest(entry, resumeMs))
+    }
+
+    private fun pickOffline(rec: DownloadRecord) {
+        val resumeMs = repo.progress.resumePositionMs(rec.videoId, rec.streamJson)
+        config.onStream(rec.toPlayRequest(startPositionMs = resumeMs))
+    }
+
+    private fun startDownload(
+        entry: Row.Entry,
+        allowCellular: Boolean = false,
+        replaceExisting: Boolean = false,
+        queueForWifi: Boolean = false,
+    ) {
+        val req = buildPlayRequest(entry, startPositionMs = 0L)
+        val res = downloads.enqueue(
+            request = req,
+            meta = meta,
+            allowCellular = allowCellular,
+            replaceExisting = replaceExisting,
+            queueForWifiIfMetered = queueForWifi,
+        )
+        when (res) {
+            is DownloadStartResult.Started -> {
+                if (!config.isCar) {
+                    val msg = if (res.record.status == DownloadStatus.WAITING_FOR_WIFI) {
+                        "Queued for Wi-Fi"
+                    } else {
+                        "Downloading ${meta.name}"
+                    }
+                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                }
+                rebuildRows(resetScroll = false)
+            }
+            is DownloadStartResult.AlreadyExists -> {
+                rebuildRows(resetScroll = false)
+            }
+            is DownloadStartResult.NeedsCellularConfirm -> {
+                if (config.isCar) {
+                    // On car, queue safely for Wi-Fi instead of popping a modal phone dialog
+                    startDownload(entry, allowCellular = false, replaceExisting = replaceExisting, queueForWifi = true)
+                } else {
+                    val sizeHint = if (res.estimatedBytes > 0L) " (${formatBytesShort(res.estimatedBytes)})" else ""
+                    AlertDialog.Builder(ctx)
+                        .setTitle("Download on mobile data?")
+                        .setMessage("You're not on Wi-Fi$sizeHint. Queue until Wi-Fi is available or download now?")
+                        .setPositiveButton("Download now") { _, _ ->
+                            startDownload(entry, allowCellular = true, replaceExisting = replaceExisting)
+                        }
+                        .setNeutralButton("Queue for Wi-Fi") { _, _ ->
+                            startDownload(entry, allowCellular = false, replaceExisting = replaceExisting, queueForWifi = true)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            is DownloadStartResult.NeedsReplaceConfirm -> {
+                if (config.isCar) {
+                    startDownload(entry, allowCellular = allowCellular, replaceExisting = true, queueForWifi = queueForWifi)
+                } else {
+                    val existingSize = formatBytesShort(res.existing.totalBytes)
+                    AlertDialog.Builder(ctx)
+                        .setTitle("Replace existing download?")
+                        .setMessage("You already have an offline copy ($existingSize) for this title.")
+                        .setPositiveButton("Replace") { _, _ ->
+                            startDownload(entry, allowCellular = allowCellular, replaceExisting = true, queueForWifi = queueForWifi)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            is DownloadStartResult.InsufficientSpace -> {
+                val msg = "Not enough storage: needs ${formatBytesShort(res.neededBytes)}, only ${formatBytesShort(res.availableBytes)} free"
+                if (!config.isCar) Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+            }
+            is DownloadStartResult.Unsupported -> {
+                if (!config.isCar) Toast.makeText(ctx, res.reason, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -297,6 +413,7 @@ class StreamsSection(
         override fun getItemViewType(position: Int): Int = when (rows[position]) {
             is Row.Header -> 0
             is Row.Entry -> 1
+            is Row.OfflineEntry -> 3
             is Row.Status -> 2
         }
 
@@ -317,7 +434,7 @@ class StreamsSection(
                 }
                 object : RecyclerView.ViewHolder(tv) {}
             }
-            1 -> EntryVH(buildCard())
+            1, 3 -> EntryVH(buildCard())
             else -> {
                 val box = FrameLayout(ctx).apply {
                     minimumHeight = ctx.dp(if (config.isCar) 160 else 200)
@@ -351,12 +468,24 @@ class StreamsSection(
                 setPadding(ctx.dp(8), ctx.dp(3), ctx.dp(8), ctx.dp(3))
                 visibility = View.GONE
             }
+            val dlBtn = ImageButton(ctx).apply {
+                setImageResource(R.drawable.ic_download)
+                setColorFilter(UiColors.TEXT_SECONDARY)
+                background = pressableBg(roundedBg(UiColors.SURFACE_ALT, 18, ctx), 18, ctx)
+                minimumWidth = ctx.dp(38)
+                minimumHeight = ctx.dp(38)
+                setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
+                visibility = View.GONE
+            }
             val top = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(playDot, LinearLayout.LayoutParams(ctx.dp(30), ctx.dp(30)).apply { marginEnd = ctx.dp(14) })
                 addView(name, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(tag, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = ctx.dp(8)
+                })
+                addView(dlBtn, LinearLayout.LayoutParams(ctx.dp(38), ctx.dp(38)).apply {
                     marginStart = ctx.dp(8)
                 })
             }
@@ -381,7 +510,7 @@ class StreamsSection(
                     bottomMargin = ctx.dp(if (config.isCar) 8 else 12)
                 }
             }
-            return CardViews(root, playDot, name, tag, desc)
+            return CardViews(root, playDot, name, tag, dlBtn, desc)
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
@@ -391,8 +520,15 @@ class StreamsSection(
                     tv.text = row.title.uppercase()
                     tv.tag = row.tagId
                     tv.contentDescription = row.title
-                    tv.setTextColor(if (row.tagId == "last_played") UiColors.ACCENT_LIGHT else UiColors.TEXT_MUTED)
+                    tv.setTextColor(
+                        when (row.tagId) {
+                            "offline_header" -> UiColors.BADGE_GREEN_TEXT
+                            "last_played" -> UiColors.ACCENT_LIGHT
+                            else -> UiColors.TEXT_MUTED
+                        },
+                    )
                 }
+                is Row.OfflineEntry -> bindOffline((holder as EntryVH).v, row.record)
                 is Row.Entry -> bindEntry((holder as EntryVH).v, row)
                 is Row.Status -> {
                     val box = holder.itemView as FrameLayout
@@ -413,6 +549,37 @@ class StreamsSection(
                     box.addView(child, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
                 }
             }
+        }
+
+        private fun bindOffline(v: CardViews, rec: DownloadRecord) {
+            v.root.tag = "stream:offline"
+            v.root.contentDescription = "Play offline ${rec.name}"
+            v.root.background = cardBg(ctx, 16, selected = true)
+            v.root.alpha = 1f
+            v.playDot.background = ovalBg(UiColors.PLAY_GREEN)
+            v.name.text = if (rec.status == DownloadStatus.COMPLETED) {
+                "Play Offline · ${formatBytesShort(rec.totalBytes)}"
+            } else {
+                "Watch While Downloading · ${rec.progressPercent}%"
+            }
+            val subTag = if (rec.subtitles.isNotEmpty()) "CC saved" else null
+            v.desc.text = listOfNotNull(
+                rec.badgeSummary.takeIf { it.isNotBlank() },
+                rec.addonName.takeIf { it.isNotBlank() },
+                subTag,
+            ).joinToString(" · ")
+            v.desc.visibility = if (v.desc.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            v.tag.visibility = View.VISIBLE
+            v.tag.tag = null
+            v.tag.text = if (rec.status == DownloadStatus.COMPLETED) "OFFLINE" else "${rec.progressPercent}%"
+            v.tag.setTextColor(if (rec.status == DownloadStatus.COMPLETED) UiColors.BADGE_GREEN_TEXT else UiColors.BADGE_CYAN_TEXT)
+            v.tag.background = roundedBg(
+                if (rec.status == DownloadStatus.COMPLETED) UiColors.BADGE_GREEN_BG else 0xCC102F3B.toInt(),
+                6,
+                ctx,
+            )
+            v.dlBtn.visibility = View.GONE
+            v.root.setOnClickListener { pickOffline(rec) }
         }
 
         private fun bindEntry(v: CardViews, row: Row.Entry) {
@@ -442,6 +609,35 @@ class StreamsSection(
                 v.tag.visibility = View.GONE
                 v.tag.tag = null
             }
+            if (!row.isLastPlayed && !p.isOfflineTorrent && downloads.isStreamDownloadable(row.stream)) {
+                val raw = row.stream.rawJsonString()
+                val existing = downloads.findByVideoId(videoId).firstOrNull { it.streamJson == raw && it.status != DownloadStatus.FAILED }
+                v.dlBtn.visibility = View.VISIBLE
+                v.dlBtn.tag = "stream:download:${row.index}"
+                when {
+                    existing?.status == DownloadStatus.COMPLETED -> {
+                        v.dlBtn.setImageResource(R.drawable.ic_download_done)
+                        v.dlBtn.setColorFilter(UiColors.BADGE_GREEN_TEXT)
+                        v.dlBtn.contentDescription = "Downloaded offline"
+                        v.dlBtn.setOnClickListener { pickOffline(existing) }
+                    }
+                    existing != null -> {
+                        v.dlBtn.setImageResource(R.drawable.ic_download)
+                        v.dlBtn.setColorFilter(UiColors.BADGE_CYAN_TEXT)
+                        v.dlBtn.contentDescription = "Downloading ${existing.progressPercent}%"
+                        v.dlBtn.setOnClickListener { navigator.openTab(BrowseTab.LIBRARY, LibraryPage.SECTION_DOWNLOADS) }
+                    }
+                    else -> {
+                        v.dlBtn.setImageResource(R.drawable.ic_download)
+                        v.dlBtn.setColorFilter(UiColors.TEXT_SECONDARY)
+                        v.dlBtn.contentDescription = "Download stream ${row.index}"
+                        v.dlBtn.setOnClickListener { startDownload(row) }
+                    }
+                }
+            } else {
+                v.dlBtn.visibility = View.GONE
+                v.dlBtn.tag = null
+            }
             v.root.setOnClickListener { pick(row) }
         }
     }
@@ -451,6 +647,7 @@ class StreamsSection(
         val playDot: FrameLayout,
         val name: TextView,
         val tag: TextView,
+        val dlBtn: ImageButton,
         val desc: TextView,
     )
 

@@ -39,7 +39,12 @@ class TorrentEngine(
     private val allowSeeding: Boolean = true,
     private val windowedStreamingProvider: () -> Boolean = { false },
     private val softSpeedLimitBytesPerSec: Long = 0L,
+    private val targetFileIndex: Int? = null,
+    private val customStorageDir: File? = null,
 ) {
+    @Volatile var pinnedForDownload: Boolean = false
+    @Volatile var pinnedFileIndex: Int? = targetFileIndex?.takeIf { it >= 0 }
+    @Volatile var thermalThrottleFactor: Float = 1.0f
     val infoHashBytes: ByteArray = TorrentMetainfo.fromHex(infoHashHex)
     val peerId: ByteArray = generatePeerId()
 
@@ -263,7 +268,7 @@ class TorrentEngine(
         while (!closed.get() && !server.isClosed) {
             try {
                 val sock = server.accept()
-                if (closed.get() || wires.size >= maxConnections) {
+                if (closed.get() || wires.size >= effectiveMaxConnections()) {
                     runCatching { sock.close() }
                     continue
                 }
@@ -290,10 +295,28 @@ class TorrentEngine(
         }
     }
 
+    private fun effectiveMaxConnections(): Int =
+        (maxConnections * thermalThrottleFactor.coerceIn(0.25f, 1.0f)).toInt().coerceAtLeast(4)
+
     private fun attachMetainfo(meta: TorrentMetainfo) {
         val attached = readyLock.withLock {
             if (closed.get() || metainfo != null) return@withLock false
-            val store = PieceStore(meta, cacheDir)
+            val resolvedTargetIdx = when {
+                targetFileIndex == null -> null
+                targetFileIndex == -1 -> EngineHelpers.guessFileIdx(meta.files).takeIf { it in meta.files.indices }
+                targetFileIndex in meta.files.indices -> targetFileIndex
+                else -> null
+            }
+            if (resolvedTargetIdx != null && pinnedFileIndex == null) {
+                pinnedFileIndex = resolvedTargetIdx
+            }
+            val store = PieceStore(
+                metainfo = meta,
+                cacheDir = cacheDir,
+                targetFileIndex = resolvedTargetIdx,
+                customDir = customStorageDir,
+            )
+            store.saveMetainfo(meta.rawInfoBytes)
             pieceStore = store
             metainfo = meta
             if (meta.trackers.isNotEmpty()) {
@@ -333,7 +356,7 @@ class TorrentEngine(
         if (closed.get() || paused.get()) return
         if (address.port == listenPort && (address.host == "127.0.0.1" || address.host == "localhost")) return
         knownPeers.add(address)
-        if (wires.size >= maxConnections) return
+        if (wires.size >= effectiveMaxConnections()) return
         if (!connectingOrConnected.add(address)) return
 
         connectionTries.incrementAndGet()
@@ -381,22 +404,38 @@ class TorrentEngine(
         val store = pieceStore ?: return emptyList()
         if (store.isComplete()) return emptyList()
 
-        val windowedOnly = windowedStreamingProvider()
+        val windowedOnly = !pinnedForDownload && windowedStreamingProvider()
         val activeCursors = cursors.toList()
         if (windowedOnly && activeCursors.isEmpty()) return emptyList()
 
-        // Optional soft speed cap: only throttle once >= 16 MiB is already verified ahead of playback
-        if (softSpeedLimitBytesPerSec > 0L && activeCursors.isNotEmpty()) {
-            val minCursor = activeCursors.minByOrNull { it.currentPiece }
-            if (minCursor != null) {
-                val aheadPieces = (BUFFER_THROTTLE_MIN_BYTES / meta.pieceLength.coerceAtLeast(1)).coerceAtLeast(4)
-                val checkStart = minCursor.currentPiece.coerceIn(minCursor.fileStartPiece, minCursor.fileEndPiece)
-                val checkEnd = minOf(minCursor.fileEndPiece, checkStart + aheadPieces - 1)
-                val neededAhead = (checkEnd - checkStart + 1).coerceAtLeast(1)
-                if (store.verifiedCountInRange(checkStart, checkEnd) >= neededAhead) {
-                    val totalDown = wires.sumOf { it.downloadSpeed() }
-                    if (totalDown > softSpeedLimitBytesPerSec) return emptyList()
-                }
+        val pinnedTargetFile = pinnedFileIndex?.let { idx -> meta.files.getOrNull(idx) }
+        val pinnedRange = pinnedTargetFile?.let { meta.filePieceRange(it) }
+        if (pinnedRange != null && !pinnedRange.isEmpty() && store.isRangeComplete(pinnedRange)) {
+            return emptyList()
+        }
+
+        // Optional soft speed cap (and thermal throttling)
+        val effectiveSpeedCap = when {
+            softSpeedLimitBytesPerSec <= 0L -> 0L
+            thermalThrottleFactor < 0.99f -> (softSpeedLimitBytesPerSec * thermalThrottleFactor.coerceIn(0.25f, 1.0f)).toLong().coerceAtLeast(256 * 1024L)
+            else -> softSpeedLimitBytesPerSec
+        }
+        if (effectiveSpeedCap > 0L) {
+            val shouldThrottle = if (activeCursors.isNotEmpty()) {
+                val minCursor = activeCursors.minByOrNull { it.currentPiece }
+                if (minCursor != null) {
+                    val aheadPieces = (BUFFER_THROTTLE_MIN_BYTES / meta.pieceLength.coerceAtLeast(1)).coerceAtLeast(4)
+                    val checkStart = minCursor.currentPiece.coerceIn(minCursor.fileStartPiece, minCursor.fileEndPiece)
+                    val checkEnd = minOf(minCursor.fileEndPiece, checkStart + aheadPieces - 1)
+                    val neededAhead = (checkEnd - checkStart + 1).coerceAtLeast(1)
+                    store.verifiedCountInRange(checkStart, checkEnd) >= neededAhead
+                } else false
+            } else {
+                thermalThrottleFactor < 0.99f
+            }
+            if (shouldThrottle) {
+                val totalDown = wires.sumOf { it.downloadSpeed() }
+                if (totalDown > effectiveSpeedCap) return emptyList()
             }
         }
 
@@ -421,9 +460,16 @@ class TorrentEngine(
                 for (p in cur..aheadEnd) priorityPieces.add(p)
             }
 
-            // In full-buffer mode, fill remaining missing pieces via a single BitSet.nextClearBit lock
+            // In full-buffer / pinned-download mode, fill remaining missing pieces (scoped to pinned file when set)
             if (!windowedOnly && priorityPieces.size < 64) {
-                val extra = store.nextMissingPieces(0, 64 - priorityPieces.size)
+                val needed = 64 - priorityPieces.size
+                val extra = if (pinnedRange != null && !pinnedRange.isEmpty()) {
+                    priorityPieces.add(pinnedRange.first)
+                    priorityPieces.add(pinnedRange.last)
+                    store.nextMissingPiecesInRange(pinnedRange, needed)
+                } else {
+                    store.nextMissingPieces(0, needed)
+                }
                 for (p in extra) priorityPieces.add(p)
             }
 
@@ -585,6 +631,43 @@ class TorrentEngine(
                 put("guessedFileIdx", guessedFileIdx)
             }
         }
+    }
+
+    fun hasActiveCursors(): Boolean = cursors.isNotEmpty()
+
+    fun resolveFileIndex(requestedIdx: Int?): Int? {
+        val meta = metainfo ?: return null
+        return when {
+            requestedIdx == null || requestedIdx < 0 -> EngineHelpers.guessFileIdx(meta.files).takeIf { it in meta.files.indices }
+            requestedIdx in meta.files.indices -> requestedIdx
+            else -> null
+        }
+    }
+
+    fun isFileComplete(fileIdx: Int): Boolean {
+        val meta = metainfo ?: return false
+        val store = pieceStore ?: return false
+        val file = meta.files.getOrNull(fileIdx) ?: return false
+        val range = meta.filePieceRange(file)
+        return range.isEmpty() || store.isRangeComplete(range)
+    }
+
+    fun fileProgress(fileIdx: Int): Pair<Long, Long>? {
+        val meta = metainfo ?: return null
+        val store = pieceStore ?: return null
+        val file = meta.files.getOrNull(fileIdx) ?: return null
+        return store.verifiedBytesInFile(file) to file.length
+    }
+
+    fun currentDownloadSpeed(): Long = wires.sumOf { it.downloadSpeed() }
+
+    fun unchokedPeerCount(): Int = wires.count { !it.peerChoking }
+
+    fun exportCompletedFile(fileIdx: Int, destFile: File): Boolean {
+        val meta = metainfo ?: return false
+        val store = pieceStore ?: return false
+        val file = meta.files.getOrNull(fileIdx) ?: return false
+        return store.exportFileTo(file, destFile)
     }
 
     fun destroy(deleteCache: Boolean = true) {

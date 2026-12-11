@@ -74,6 +74,7 @@ class DetailPage(
             if (repo.progress.isVideoWatched(ep.id)) repo.progress.markUnwatched(ep.id) else repo.progress.markWatched(ep.id)
             refreshEpisodes()
         },
+        downloadStatus = { epId -> navigator.app.downloads.findPlayable(epId) },
     )
 
     private val list = RecyclerView(ctx).apply {
@@ -201,7 +202,10 @@ class DetailPage(
                 throw e
             } catch (t: Throwable) {
                 loadingOverlay.visibility = View.GONE
-                if (type.equals("movie", ignoreCase = true)) {
+                val offlineMeta = navigator.app.downloads.loadSavedMeta(metaId)
+                if (offlineMeta != null) {
+                    bind(offlineMeta)
+                } else if (type.equals("movie", ignoreCase = true)) {
                     bind(
                         MetaDetail(
                             id = metaId,

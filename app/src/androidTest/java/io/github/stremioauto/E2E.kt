@@ -56,8 +56,7 @@ object E2E {
         ctx.getSharedPreferences(Settings.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         val settings = Settings(ctx)
         settings.apiBase = fake.apiBase
-        settings.useBuiltInServer = useBuiltInServer
-        settings.serverUrl = serverUrlOverride ?: fake.serverUrl
+        settings.testServerUrlOverride = if (useBuiltInServer) null else (serverUrlOverride ?: fake.serverUrl)
         AppGraph.resetForTest()
         CarLink.resetForTest()
     }

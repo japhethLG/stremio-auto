@@ -99,7 +99,12 @@ class Navigator(
         val root = stack.firstOrNull()
         if (tab == currentTab && root != null && root.pageId == pageIdFor(tab)) {
             popToRoot()
-            if (catalogKey != null) (root as? DiscoverPage)?.selectCatalog(catalogKey)
+            if (catalogKey != null) {
+                (root as? DiscoverPage)?.selectCatalog(catalogKey)
+                if (catalogKey == LibraryPage.SECTION_DOWNLOADS) {
+                    (root as? LibraryPage)?.selectDownloadsTab()
+                }
+            }
             return
         }
         currentTab = tab
@@ -107,7 +112,7 @@ class Navigator(
             when (tab) {
                 BrowseTab.HOME -> HomePage(context, this)
                 BrowseTab.DISCOVER -> DiscoverPage(context, this, catalogKey)
-                BrowseTab.LIBRARY -> LibraryPage(context, this)
+                BrowseTab.LIBRARY -> LibraryPage(context, this, initialSection = catalogKey)
                 BrowseTab.ADDONS -> AddonsPage(context, this)
             },
         )

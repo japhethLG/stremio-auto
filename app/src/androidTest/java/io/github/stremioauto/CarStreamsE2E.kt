@@ -83,7 +83,7 @@ class CarStreamsE2E {
         E2E.runOnMain {
             h.host.back() // player -> detail
             h.host.back() // detail -> home
-            AppGraph.get(E2E.targetCtx).settings.serverUrl = "http://127.0.0.1:1"
+            AppGraph.get(E2E.targetCtx).settings.testServerUrlOverride = "http://127.0.0.1:1"
         }
         E2E.waitUntil(desc = "back on home") { E2E.findByTag(h.host.rootView, "page:home")?.isShown == true }
         // Not the Continue Watching copy (that resumes playback): the catalog row's poster opens the detail page.

@@ -4,14 +4,19 @@ import android.content.Context
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.stremioauto.R
 import io.github.stremioauto.data.AddonClient
 import io.github.stremioauto.data.CatalogRef
 import io.github.stremioauto.data.ContinueWatchingEntry
 import io.github.stremioauto.data.MetaPreview
 import io.github.stremioauto.data.PlayRequest
+import io.github.stremioauto.offline.DownloadRecord
+import io.github.stremioauto.offline.DownloadStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +38,7 @@ class HomePage(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val config = navigator.config
     private val repo = navigator.app.repository
+    private val downloads = navigator.app.downloads
 
     /** Catalog rows by key, kept across refreshes so returning to Home doesn't refetch. */
     private val catalogModels = LinkedHashMap<String, Pair<CatalogRowModel, CatalogRef>>()
@@ -47,7 +53,13 @@ class HomePage(
         isWatched = { id -> repo.progress.isVideoWatched(id) },
         onNeedItems = { model -> loadRow(model) },
         onItemClick = { item -> openItem(item) },
-        onSeeAll = { model -> navigator.openTab(BrowseTab.DISCOVER, model.key) },
+        onSeeAll = { model ->
+            if (model.key == KEY_DOWNLOADS) {
+                navigator.openTab(BrowseTab.LIBRARY, LibraryPage.SECTION_DOWNLOADS)
+            } else {
+                navigator.openTab(BrowseTab.DISCOVER, model.key)
+            }
+        },
         onDismiss = { item ->
             item.continueEntry?.let { repo.progress.dismissContinueWatching(it.videoId) }
             refresh()
@@ -72,15 +84,41 @@ class HomePage(
         setPadding(ctx.dp(32), ctx.dp(32), ctx.dp(32), ctx.dp(32))
         visibility = View.GONE
     }
+    private val offlinePill = LinearLayout(ctx).apply {
+        tag = "home:offline_pill"
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBg(UiColors.WARNING_BG, 14, ctx, strokeColor = 0x55FFB84D, strokeDp = 1)
+        setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(14), ctx.dp(6))
+        visibility = View.GONE
+        addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_cloud_off)
+            setColorFilter(UiColors.WARNING_TEXT)
+        }, LinearLayout.LayoutParams(ctx.dp(16), ctx.dp(16)).apply { marginEnd = ctx.dp(8) })
+        addView(TextView(ctx).apply {
+            text = "Offline mode — showing saved downloads"
+            setTextColor(UiColors.WARNING_TEXT)
+            textSize = 12.5f * config.textScale
+            weight(600)
+        })
+    }
     private val errorHolder = FrameLayout(ctx).apply { visibility = View.GONE }
 
-    override val view: View = FrameLayout(ctx).apply {
+    override val view: View = LinearLayout(ctx).apply {
         tag = "page:home"
+        orientation = LinearLayout.VERTICAL
         background = appBackground(ctx)
-        addView(list, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        addView(loading, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        addView(message, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        addView(errorHolder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(offlinePill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = ctx.dp(14)
+            topMargin = ctx.dp(8)
+            bottomMargin = ctx.dp(4)
+        })
+        addView(FrameLayout(ctx).apply {
+            addView(list, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(loading, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(message, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(errorHolder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     init {
@@ -95,9 +133,22 @@ class HomePage(
         refreshJob?.cancel()
         refreshJob = scope.launch {
             if (!loadedOnce) show(loading)
+            val online = downloads.isOnline()
+            offlinePill.visibility = if (!online) View.VISIBLE else View.GONE
+            val dlRecords = downloads.all().filter { it.status == DownloadStatus.COMPLETED || it.isPlayablePartial }
+            val dlRow = if (dlRecords.isNotEmpty()) {
+                CatalogRowModel(
+                    key = KEY_DOWNLOADS,
+                    title = "Downloads",
+                    showSeeAll = true,
+                    items = dlRecords.map { it.toBoardCard() },
+                )
+            } else {
+                null
+            }
             try {
-                val addons = repo.addons()
-                val cw = repo.continueWatching()
+                val addons = if (online) repo.addons() else emptyList()
+                val cw = if (online) repo.continueWatching() else repo.progress.localEntries()
                 val refs = AddonClient.boardCatalogs(addons).filter { !it.catalog.hasRequiredExtras() }
 
                 val keep = refs.map { it.key }.toSet()
@@ -108,8 +159,14 @@ class HomePage(
                     }
                 }
                 val rows = buildList {
+                    if (!online && dlRow != null) {
+                        add(dlRow)
+                    }
                     if (cw.isNotEmpty()) {
                         add(CatalogRowModel(KEY_CONTINUE, "Continue Watching", showSeeAll = false, items = cw.map { it.toCard() }))
+                    }
+                    if (online && dlRow != null) {
+                        add(dlRow)
                     }
                     refs.forEach { ref -> catalogModels[ref.key]?.first?.let { add(it) } }
                 }
@@ -117,7 +174,11 @@ class HomePage(
                 adapter.rows = rows
                 adapter.notifyDataSetChanged()
                 if (rows.isEmpty()) {
-                    message.text = "No catalogs installed.\nAdd addons in the Addons tab on your phone."
+                    message.text = if (!online) {
+                        "You're offline.\nDownload movies or episodes on Wi-Fi to watch them here anytime."
+                    } else {
+                        "No catalogs installed.\nAdd addons in the Addons tab on your phone."
+                    }
                     show(message)
                 } else {
                     show(list)
@@ -125,9 +186,16 @@ class HomePage(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                errorHolder.removeAllViews()
-                errorHolder.addView(makeErrorView(ctx, config, t.message ?: "Failed to load catalogs") { refresh() })
-                show(errorHolder)
+                if (dlRow != null) {
+                    loadedOnce = true
+                    adapter.rows = listOf(dlRow)
+                    adapter.notifyDataSetChanged()
+                    show(list)
+                } else {
+                    errorHolder.removeAllViews()
+                    errorHolder.addView(makeErrorView(ctx, config, t.message ?: "Failed to load catalogs") { refresh() })
+                    show(errorHolder)
+                }
             }
         }
     }
@@ -159,6 +227,12 @@ class HomePage(
     }
 
     private fun openItem(item: BoardCardItem) {
+        val dl = item.downloadRecord
+        if (dl != null) {
+            val resumeMs = repo.progress.resumePositionMs(dl.videoId, dl.streamJson)
+            config.onStream(dl.toPlayRequest(startPositionMs = resumeMs))
+            return
+        }
         val cw = item.continueEntry
         if (cw != null && !cw.streamJson.isNullOrBlank()) {
             config.onStream(cw.toResumeRequest(repo.progress.resumePositionMs(cw.videoId, cw.streamJson)))
@@ -181,7 +255,24 @@ class HomePage(
 
     companion object {
         const val KEY_CONTINUE = "continue"
+        const val KEY_DOWNLOADS = "downloads"
     }
+}
+
+private fun DownloadRecord.toBoardCard(): BoardCardItem {
+    val sub = when (status) {
+        DownloadStatus.COMPLETED -> listOfNotNull(episodeLabel, "Offline").joinToString(" · ")
+        else -> listOfNotNull(episodeLabel, "${progressPercent}%").joinToString(" · ")
+    }
+    return BoardCardItem(
+        id = metaId,
+        type = type,
+        name = name,
+        poster = posterPath?.let { "file://$it" } ?: remotePoster,
+        subtitle = sub,
+        progressFraction = if (status == DownloadStatus.COMPLETED) 0f else progressFraction,
+        downloadRecord = this,
+    )
 }
 
 /** "Popular - Movie": Stremio's row title for a catalog. */

@@ -18,6 +18,8 @@ import io.github.stremioauto.R
 import io.github.stremioauto.data.MetaDetail
 import io.github.stremioauto.data.ProgressStore
 import io.github.stremioauto.data.Video
+import io.github.stremioauto.offline.DownloadRecord
+import io.github.stremioauto.offline.DownloadStatus
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -310,6 +312,7 @@ class EpisodesAdapter(
     private val fallbackThumb: () -> String?,
     private val onClick: (Video) -> Unit,
     private val onToggleWatched: (Video) -> Unit,
+    private val downloadStatus: (String) -> DownloadRecord? = { null },
 ) : RecyclerView.Adapter<EpisodesAdapter.VH>() {
     var episodes: List<Video> = emptyList()
     private val hPad get() = if (config.isCar) 0 else 18
@@ -360,6 +363,14 @@ class EpisodesAdapter(
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, ctx.dp(6), 0, 0)
         }
+        val dlBadge = TextView(ctx).apply {
+            textSize = 10.5f * config.textScale
+            weight(700)
+            includeFontPadding = false
+            setSingleLine(true)
+            setPadding(ctx.dp(6), ctx.dp(2), ctx.dp(6), ctx.dp(2))
+            visibility = View.GONE
+        }
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dp(16), ctx.dp(2), 0, 0)
@@ -367,6 +378,9 @@ class EpisodesAdapter(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(dlBadge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = ctx.dp(6)
+                })
                 addView(date, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     marginStart = ctx.dp(8)
                 })
@@ -382,7 +396,7 @@ class EpisodesAdapter(
             addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             layoutParams = RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT)
         }
-        return VH(root, img, tick, track, fill, title, date, overview, thumbW)
+        return VH(root, img, tick, track, fill, title, dlBadge, date, overview, thumbW)
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
@@ -399,6 +413,21 @@ class EpisodesAdapter(
         holder.overview.visibility = if (ov.isNullOrBlank()) View.GONE else View.VISIBLE
         loadPoster(holder.img, ep.thumbnail ?: fallbackThumb(), imageLoader)
 
+        val dl = downloadStatus(ep.id)
+        if (dl != null) {
+            holder.dlBadge.visibility = View.VISIBLE
+            if (dl.status == DownloadStatus.COMPLETED) {
+                holder.dlBadge.text = "Offline"
+                holder.dlBadge.setTextColor(UiColors.BADGE_GREEN_TEXT)
+                holder.dlBadge.background = roundedBg(UiColors.BADGE_GREEN_BG, 6, ctx)
+            } else {
+                holder.dlBadge.text = "${dl.progressPercent}%"
+                holder.dlBadge.setTextColor(UiColors.BADGE_CYAN_TEXT)
+                holder.dlBadge.background = roundedBg(0xCC102F3B.toInt(), 6, ctx)
+            }
+        } else {
+            holder.dlBadge.visibility = View.GONE
+        }
         holder.tick.visibility = if (progress.isVideoWatched(ep.id)) View.VISIBLE else View.GONE
         val p = progress.get(ep.id)
         val frac = if (p != null && p.durationMs > 0L) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f
@@ -422,6 +451,7 @@ class EpisodesAdapter(
         val track: FrameLayout,
         val fill: View,
         val title: TextView,
+        val dlBadge: TextView,
         val date: TextView,
         val overview: TextView,
         val thumbW: Int,

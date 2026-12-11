@@ -32,6 +32,10 @@ import io.github.stremioauto.data.SeriesVideoRef
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamResolver
 import io.github.stremioauto.data.VideoAspect
+import io.github.stremioauto.offline.DownloadRecord
+import io.github.stremioauto.offline.DownloadStartResult
+import io.github.stremioauto.offline.DownloadStatus
+import io.github.stremioauto.offline.formatBytesShort
 import io.github.stremioauto.player.CarPlayer
 import io.github.stremioauto.player.Gestures
 import io.github.stremioauto.player.TrackChoice
@@ -150,6 +154,48 @@ class PlayerPage(
         }.apply { visibility = View.GONE }
     }
 
+    private val downloadIconIv = ImageView(ctx).apply {
+        setImageResource(R.drawable.ic_download)
+        setColorFilter(UiColors.ACCENT_LIGHT)
+    }
+    private val downloadLabelTv = TextView(ctx).apply {
+        text = "Download"
+        setTextColor(Color.WHITE)
+        textSize = 13f
+        weight(700)
+        includeFontPadding = false
+        setSingleLine(true)
+        setPadding(ctx.dp(6), 0, 0, 0)
+    }
+    private val downloadBtn: LinearLayout = LinearLayout(ctx).apply {
+        tag = "player:download_btn"
+        contentDescription = "Download offline"
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = pressableBg(
+            roundedBg(0xB31D1A33.toInt(), 16, ctx, strokeColor = 0x33FFFFFF, strokeDp = 1),
+            16,
+            ctx,
+        )
+        minimumHeight = ctx.dp(36)
+        setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(14), ctx.dp(6))
+        addView(downloadIconIv, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)))
+        addView(downloadLabelTv)
+        visibility = View.GONE
+        setOnClickListener { onDownloadPillClicked() }
+    }
+    private val downloadMenuPanel: LinearLayout = LinearLayout(ctx).apply {
+        tag = "player:download_menu"
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBg(0xEE141126.toInt(), 14, ctx, strokeColor = 0x44FFFFFF, strokeDp = 1)
+        setPadding(ctx.dp(14), ctx.dp(8), ctx.dp(14), ctx.dp(8))
+        visibility = View.GONE
+    }
+    private val downloadsListener: () -> Unit = {
+        refreshDownloadPill()
+    }
+
     private val streamsBtn = actionPill(R.drawable.ic_layers, ctx.getString(R.string.streams_label), "player:streams_btn") {
         stopAndSave()
         (onChooseStreams ?: onExitToStreams)()
@@ -259,6 +305,9 @@ class PlayerPage(
             addView(torrentStatsTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = ctx.dp(8)
             })
+            addView(downloadBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = ctx.dp(8)
+            })
             switchTargetBtn?.let { btn ->
                 addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = ctx.dp(8)
@@ -267,6 +316,11 @@ class PlayerPage(
             addView(streamsBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         addView(overlayTopBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(downloadMenuPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.END
+            marginEnd = ctx.dp(18)
+            topMargin = ctx.dp(4)
+        })
 
         // Transparent middle spacer with centered circular glassmorphic transport buttons
         val middleSpacer = FrameLayout(ctx).apply {
@@ -532,6 +586,7 @@ class PlayerPage(
         view.addView(errorPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         applyVisualSettings()
         player.addListener(this)
+        app.downloads.addListener(downloadsListener)
     }
 
     fun applyVisualSettings() {
@@ -557,11 +612,19 @@ class PlayerPage(
         nextBtn.visibility = if (request.nextEpisode() != null) View.VISIBLE else View.GONE
         speedLabelTv.text = formatSpeedLabel(player.playbackSpeed)
         torrentStatsTv.visibility = View.GONE
+        downloadMenuPanel.visibility = View.GONE
         errorPanel.visibility = View.GONE
         bufferingSpinner.visibility = View.VISIBLE
         applyVisualSettings()
         onPlayStarted(request)
         onStateForTemplatesChanged()
+
+        // Fast zero-network path when this video is already completed offline
+        if (app.downloads.findCompleted(request.videoId) != null) {
+            player.play(request, emptyList(), "")
+            refreshDownloadPill()
+            return
+        }
 
         loadJob = scope.launch {
             val subs = try {
@@ -583,22 +646,198 @@ class PlayerPage(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    app.settings.serverUrl
+                    app.settings.testServerUrlOverride.orEmpty()
                 }
             } else {
-                app.settings.serverUrl
+                app.settings.testServerUrlOverride.orEmpty()
             }
             ensureActive()
             if (currentRequest === request) {
                 player.play(request, subs, resolvedServerUrl)
+                refreshDownloadPill()
             }
         }
+    }
+
+    private fun refreshDownloadPill() {
+        val req = currentRequest
+        if (req == null) {
+            downloadBtn.visibility = View.GONE
+            downloadMenuPanel.visibility = View.GONE
+            return
+        }
+        val activeId = player.activeDownloadId
+        val rec: DownloadRecord? = activeId?.let { app.downloads.get(it) }
+            ?: app.downloads.findPlayable(req.videoId, req.streamJson)
+
+        when {
+            player.isPlayingOffline || rec?.status == DownloadStatus.COMPLETED -> {
+                downloadBtn.visibility = View.VISIBLE
+                downloadIconIv.setImageResource(R.drawable.ic_download_done)
+                downloadIconIv.setColorFilter(UiColors.BADGE_GREEN_TEXT)
+                downloadLabelTv.text = "Offline"
+                downloadBtn.contentDescription = "Playing offline"
+                downloadMenuPanel.visibility = View.GONE
+            }
+            rec != null && rec.status != DownloadStatus.FAILED -> {
+                downloadBtn.visibility = View.VISIBLE
+                downloadIconIv.setImageResource(R.drawable.ic_download)
+                downloadIconIv.setColorFilter(UiColors.BADGE_CYAN_TEXT)
+                downloadLabelTv.text = when (rec.status) {
+                    DownloadStatus.DOWNLOADING, DownloadStatus.PREPARING -> "${rec.progressPercent}%"
+                    DownloadStatus.QUEUED -> "Queued"
+                    DownloadStatus.WAITING_FOR_WIFI -> "Wi-Fi"
+                    DownloadStatus.PAUSED -> "Paused ${rec.progressPercent}%"
+                    DownloadStatus.STALLED -> "Stalled"
+                    DownloadStatus.LINK_EXPIRED -> "Expired"
+                    DownloadStatus.COMPLETED, DownloadStatus.FAILED -> "${rec.progressPercent}%"
+                }
+                downloadBtn.contentDescription = "Download status ${downloadLabelTv.text}"
+            }
+            player.canPromoteCurrentPlayback() -> {
+                downloadBtn.visibility = View.VISIBLE
+                downloadIconIv.setImageResource(R.drawable.ic_download)
+                downloadIconIv.setColorFilter(UiColors.ACCENT_LIGHT)
+                downloadLabelTv.text = "Download"
+                downloadBtn.contentDescription = "Download offline"
+            }
+            else -> {
+                downloadBtn.visibility = View.GONE
+                downloadMenuPanel.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun onDownloadPillClicked() {
+        val req = currentRequest ?: return
+        ui.removeCallbacks(hideOverlay)
+        val activeId = player.activeDownloadId
+        val rec = activeId?.let { app.downloads.get(it) } ?: app.downloads.findPlayable(req.videoId, req.streamJson)
+        if (player.isPlayingOffline || rec?.status == DownloadStatus.COMPLETED) {
+            showDownloadMenuMessage("Saved offline (${formatBytesShort(rec?.totalBytes ?: 0L)})")
+            return
+        }
+        if (rec != null && rec.status != DownloadStatus.FAILED) {
+            showActiveDownloadActions(rec)
+            return
+        }
+        triggerMidWatchPromotion(allowCellular = false, queueForWifi = false)
+    }
+
+    private fun triggerMidWatchPromotion(allowCellular: Boolean, queueForWifi: Boolean) {
+        downloadMenuPanel.visibility = View.GONE
+        val res = player.promoteCurrentPlayback(
+            meta = null,
+            allowCellular = allowCellular,
+            queueForWifiIfMetered = queueForWifi,
+        )
+        when (res) {
+            is DownloadStartResult.Started, is DownloadStartResult.AlreadyExists -> {
+                refreshDownloadPill()
+                showOverlayTemporarily()
+            }
+            is DownloadStartResult.NeedsCellularConfirm -> {
+                val sizeHint = if (res.estimatedBytes > 0L) " (${formatBytesShort(res.estimatedBytes)})" else ""
+                showDownloadMenuButtons(
+                    message = "On mobile data$sizeHint",
+                    actions = listOf(
+                        "Queue Wi-Fi" to { triggerMidWatchPromotion(allowCellular = false, queueForWifi = true) },
+                        "Download now" to { triggerMidWatchPromotion(allowCellular = true, queueForWifi = false) },
+                    ),
+                )
+            }
+            is DownloadStartResult.InsufficientSpace -> {
+                showDownloadMenuMessage(
+                    "Need ${formatBytesShort(res.neededBytes)}, only ${formatBytesShort(res.availableBytes)} free",
+                )
+            }
+            is DownloadStartResult.Unsupported -> {
+                showDownloadMenuMessage(res.reason)
+            }
+            is DownloadStartResult.NeedsReplaceConfirm -> {
+                refreshDownloadPill()
+            }
+        }
+    }
+
+    private fun showActiveDownloadActions(rec: DownloadRecord) {
+        val pauseOrResume = if (rec.status == DownloadStatus.PAUSED || rec.status == DownloadStatus.WAITING_FOR_WIFI || rec.status == DownloadStatus.STALLED) {
+            "Resume" to {
+                app.downloads.resume(rec.id, allowCellular = true)
+                downloadMenuPanel.visibility = View.GONE
+                refreshDownloadPill()
+                showOverlayTemporarily()
+            }
+        } else {
+            "Pause" to {
+                app.downloads.pause(rec.id)
+                downloadMenuPanel.visibility = View.GONE
+                refreshDownloadPill()
+                showOverlayTemporarily()
+            }
+        }
+        val cancelKeep = "Cancel (keep watching)" to {
+            if (player.activeDownloadId == rec.id) {
+                player.cancelActiveDownloadKeepWatching()
+            } else {
+                app.downloads.delete(rec.id)
+            }
+            downloadMenuPanel.visibility = View.GONE
+            refreshDownloadPill()
+            showOverlayTemporarily()
+        }
+        showDownloadMenuButtons(
+            message = "Downloading ${rec.progressPercent}%",
+            actions = listOf(pauseOrResume, cancelKeep),
+        )
+    }
+
+    private fun showDownloadMenuMessage(message: String) {
+        showDownloadMenuButtons(message, emptyList())
+    }
+
+    private fun showDownloadMenuButtons(message: String, actions: List<Pair<String, () -> Unit>>) {
+        downloadMenuPanel.removeAllViews()
+        downloadMenuPanel.addView(TextView(ctx).apply {
+            text = message
+            setTextColor(UiColors.TEXT_PRIMARY)
+            textSize = 13f
+            weight(600)
+            setPadding(0, 0, ctx.dp(10), 0)
+        })
+        for ((label, onClick) in actions) {
+            downloadMenuPanel.addView(TextView(ctx).apply {
+                tag = "player:dl_action:${label.lowercase().replace(" ", "_")}"
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 12.5f
+                weight(700)
+                background = pressableBg(roundedBg(0xFF2D2552.toInt(), 10, ctx), 10, ctx)
+                setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(10), ctx.dp(6))
+                setOnClickListener { onClick() }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = ctx.dp(8)
+            })
+        }
+        downloadMenuPanel.addView(TextView(ctx).apply {
+            text = "✕"
+            setTextColor(UiColors.TEXT_MUTED)
+            textSize = 13f
+            setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(4), ctx.dp(4))
+            setOnClickListener {
+                downloadMenuPanel.visibility = View.GONE
+                showOverlayTemporarily()
+            }
+        })
+        downloadMenuPanel.visibility = View.VISIBLE
+        ui.removeCallbacks(hideOverlay)
     }
 
     fun showOverlayTemporarily() {
         if (errorPanel.visibility == View.VISIBLE || isCountdownVisible) return
         syncSeekUi(player.positionMs, player.durationMs)
         overlay.visibility = View.VISIBLE
+        refreshDownloadPill()
         ui.removeCallbacks(hideOverlay)
         if (!isTrackPickerVisible) {
             ui.postDelayed(hideOverlay, OVERLAY_TIMEOUT_MS)
@@ -628,6 +867,7 @@ class PlayerPage(
         attachPlayerView()
         applyVisualSettings()
         syncSeekUi(player.positionMs, player.durationMs)
+        refreshDownloadPill()
     }
 
     private fun syncSeekUi(positionMs: Long, durationMs: Long) {
@@ -848,6 +1088,14 @@ class PlayerPage(
     }
 
     private suspend fun resolveNextEpisodeRequest(current: PlayRequest, nextEp: SeriesVideoRef): PlayRequest? {
+        // Offline-first next-episode auto-play (works with zero network on flights / dead zones)
+        val offlineNext = app.downloads.findCompleted(nextEp.videoId)
+        if (offlineNext != null) {
+            return offlineNext.toPlayRequest(startPositionMs = 0L).copy(
+                episodeLabel = nextEp.episodeLabel,
+                seriesVideos = current.seriesVideos,
+            )
+        }
         val groups = try {
             app.repository.streams(current.type, nextEp.videoId)
         } catch (e: CancellationException) {
@@ -944,6 +1192,7 @@ class PlayerPage(
     override fun onEnded() {
         val req = currentRequest ?: return
         app.progress.markWatched(req.videoId)
+        app.downloads.onVideoMarkedWatched(req.videoId)
         val nextEp = req.nextEpisode()
         if (!app.settings.autoplayNext || nextEp == null) {
             stopAndSave()
@@ -975,6 +1224,7 @@ class PlayerPage(
         ui.removeCallbacks(hideOverlay)
         ui.removeCallbacks(hideSkip)
         player.removeListener(this)
+        app.downloads.removeListener(downloadsListener)
         playerView.player = null
         scope.cancel()
     }

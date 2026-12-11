@@ -43,18 +43,42 @@ class Settings(private val prefs: SharedPreferences) {
             }
         }
 
-    var useBuiltInServer: Boolean
-        get() = prefs.getBoolean(KEY_USE_BUILT_IN_SERVER, true)
-        set(value) { prefs.edit().putBoolean(KEY_USE_BUILT_IN_SERVER, value).apply() }
-
-    var serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
+    var testServerUrlOverride: String?
+        get() {
+            if (!BuildConfig.DEBUG) return null
+            return prefs.getString(KEY_TEST_SERVER_OVERRIDE, null)?.takeIf { it.isNotBlank() }
+        }
         set(value) {
-            prefs.edit().putString(KEY_SERVER_URL, value.trim().ifBlank { DEFAULT_SERVER_URL }).apply()
+            if (BuildConfig.DEBUG) {
+                val cleaned = value?.trim()?.ifBlank { null }
+                if (cleaned == null) prefs.edit().remove(KEY_TEST_SERVER_OVERRIDE).apply()
+                else prefs.edit().putString(KEY_TEST_SERVER_OVERRIDE, cleaned).apply()
+            }
         }
 
     fun effectiveServerUrl(context: Context): String =
-        if (useBuiltInServer) BuiltInServerController.ensureStarted(context) else serverUrl
+        testServerUrlOverride ?: BuiltInServerController.ensureStarted(context)
+
+    var downloadWifiOnly: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_WIFI_ONLY, true)
+        set(value) { prefs.edit().putBoolean(KEY_DOWNLOAD_WIFI_ONLY, value).apply() }
+
+    var pauseDownloadsWhileStreaming: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_PAUSE_STREAMING, true)
+        set(value) { prefs.edit().putBoolean(KEY_DOWNLOAD_PAUSE_STREAMING, value).apply() }
+
+    var downloadThermalProtection: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_THERMAL_PROTECTION, true)
+        set(value) { prefs.edit().putBoolean(KEY_DOWNLOAD_THERMAL_PROTECTION, value).apply() }
+
+    var autoDeleteWatchedDownloads: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_AUTO_DELETE_WATCHED, false)
+        set(value) { prefs.edit().putBoolean(KEY_DOWNLOAD_AUTO_DELETE_WATCHED, value).apply() }
+
+    /** 0L means unlimited. */
+    var downloadStorageLimitBytes: Long
+        get() = prefs.getLong(KEY_DOWNLOAD_STORAGE_LIMIT, 0L)
+        set(value) { prefs.edit().putLong(KEY_DOWNLOAD_STORAGE_LIMIT, value.coerceAtLeast(0L)).apply() }
 
     var aspect: VideoAspect
         get() = VideoAspect.fromKey(prefs.getString(KEY_ASPECT, VideoAspect.FIT.key))
@@ -95,10 +119,6 @@ class Settings(private val prefs: SharedPreferences) {
     var installIgnoredAt: Long
         get() = prefs.getLong(KEY_INSTALL_IGNORED_AT, 0L)
         set(value) { prefs.edit().putLong(KEY_INSTALL_IGNORED_AT, value).apply() }
-
-    var torrentServerWarned: Boolean
-        get() = prefs.getBoolean(KEY_TORRENT_WARNED, false)
-        set(value) { prefs.edit().putBoolean(KEY_TORRENT_WARNED, value).apply() }
 
     /** When the app last asked GitHub for a newer release (ms since epoch): see Updates. */
     var updateCheckedAt: Long
@@ -236,11 +256,14 @@ class Settings(private val prefs: SharedPreferences) {
     companion object {
         const val PREFS_NAME = "stremio_auto_prefs"
         const val DEFAULT_API_BASE = "https://api.strem.io"
-        const val DEFAULT_SERVER_URL = "http://127.0.0.1:11470"
 
         const val KEY_API_BASE = "api_base"
-        const val KEY_USE_BUILT_IN_SERVER = "use_built_in_server"
-        const val KEY_SERVER_URL = "server_url"
+        const val KEY_TEST_SERVER_OVERRIDE = "test_server_url_override"
+        const val KEY_DOWNLOAD_WIFI_ONLY = "download_wifi_only"
+        const val KEY_DOWNLOAD_PAUSE_STREAMING = "download_pause_while_streaming"
+        const val KEY_DOWNLOAD_THERMAL_PROTECTION = "download_thermal_protection"
+        const val KEY_DOWNLOAD_AUTO_DELETE_WATCHED = "download_auto_delete_watched"
+        const val KEY_DOWNLOAD_STORAGE_LIMIT = "download_storage_limit_bytes"
         const val KEY_ASPECT = "aspect"
         const val KEY_SUBTITLE_SIZE = "subtitle_size"
         const val KEY_AUDIO_LANG = "preferred_audio_lang"
@@ -251,7 +274,6 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_TORRENT_WINDOWED = "torrent_windowed_streaming"
         const val KEY_LIMIT_CAR_720P = "limit_car_video_720p"
         const val KEY_INSTALL_IGNORED_AT = "install_ignored_at"
-        const val KEY_TORRENT_WARNED = "torrent_server_warned"
         const val KEY_UPDATE_CHECKED_AT = "update_checked_at"
         const val KEY_UPDATE_FOUND = "update_found"
         const val KEY_UPDATE_SKIPPED = "update_skipped_code"

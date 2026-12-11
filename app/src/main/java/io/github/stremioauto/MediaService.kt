@@ -96,14 +96,21 @@ class MediaService : MediaBrowserService() {
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowser.MediaItem>>) {
         when (parentId) {
             ROOT_ID -> {
-                val folder = MediaBrowser.MediaItem(
+                val continueFolder = MediaBrowser.MediaItem(
                     MediaDescription.Builder()
                         .setMediaId(CONTINUE_ID)
                         .setTitle(getString(R.string.continue_watching))
                         .build(),
                     MediaBrowser.MediaItem.FLAG_BROWSABLE,
                 )
-                result.sendResult(mutableListOf(folder))
+                val downloadsFolder = MediaBrowser.MediaItem(
+                    MediaDescription.Builder()
+                        .setMediaId(DOWNLOADS_ID)
+                        .setTitle("Downloads")
+                        .build(),
+                    MediaBrowser.MediaItem.FLAG_BROWSABLE,
+                )
+                result.sendResult(mutableListOf(continueFolder, downloadsFolder))
             }
             CONTINUE_ID -> {
                 val entries = AppGraph.get(this).progress.localEntries()
@@ -119,6 +126,20 @@ class MediaService : MediaBrowserService() {
                 }.toMutableList()
                 result.sendResult(items)
             }
+            DOWNLOADS_ID -> {
+                val downloaded = AppGraph.get(this).downloads.completed()
+                val items = downloaded.map { rec ->
+                    MediaBrowser.MediaItem(
+                        MediaDescription.Builder()
+                            .setMediaId(rec.videoId)
+                            .setTitle(rec.name)
+                            .setSubtitle(listOfNotNull(rec.episodeLabel, "Offline").joinToString(" · "))
+                            .build(),
+                        MediaBrowser.MediaItem.FLAG_PLAYABLE,
+                    )
+                }.toMutableList()
+                result.sendResult(items)
+            }
             else -> result.sendResult(mutableListOf())
         }
     }
@@ -126,6 +147,7 @@ class MediaService : MediaBrowserService() {
     companion object {
         const val ROOT_ID = "root"
         const val CONTINUE_ID = "continue_watching"
+        const val DOWNLOADS_ID = "downloads"
 
         const val ACTION_START_FOREGROUND = "io.github.stremioauto.START_PLAYBACK_FGS"
         const val ACTION_STOP_FOREGROUND = "io.github.stremioauto.STOP_PLAYBACK_FGS"

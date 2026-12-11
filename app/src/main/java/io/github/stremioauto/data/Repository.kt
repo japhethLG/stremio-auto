@@ -48,7 +48,7 @@ class Repository(
     private val account: Account,
     val progress: ProgressStore,
     streamTimeoutSec: Long = 25L,
-    private val serverUrlProvider: () -> String = { settings.serverUrl },
+    private val serverUrlProvider: () -> String = { settings.testServerUrlOverride.orEmpty() },
 ) {
     private val streamHttp: OkHttpClient = http.newBuilder()
         .callTimeout(streamTimeoutSec, TimeUnit.SECONDS)

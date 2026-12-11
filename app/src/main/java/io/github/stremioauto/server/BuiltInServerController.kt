@@ -36,6 +36,10 @@ object BuiltInServerController {
         Thread(r, "stremio-srv-lc").apply { isDaemon = true }
     }
     private val pendingTasks = ConcurrentHashMap<String, ScheduledFuture<*>>()
+    private val pinnedEngines = ConcurrentHashMap<String, Int>() // infoHashLower -> fileIdx
+
+    @Volatile var onOtherPlaybackStarted: ((playingInfoHash: String?) -> Unit)? = null
+    @Volatile var onPlaybackIdle: (() -> Unit)? = null
 
     fun ensureStarted(context: Context): String {
         val current = server
@@ -67,26 +71,115 @@ object BuiltInServerController {
 
     fun activeBaseUrl(): String? = activeServer()?.baseUrl
 
+    fun isPinned(infoHash: String): Boolean = pinnedEngines.containsKey(infoHash.lowercase())
+
+    fun pinnedInfoHashes(): Set<String> = pinnedEngines.keys.toSet()
+
+    /**
+     * Pins an existing streaming engine in place (for mid-watch promotion) or starts a file-scoped
+     * engine inside [storageDir] (for direct/resumed offline downloads).
+     */
+    fun pinEngine(
+        context: Context,
+        infoHash: String,
+        fileIdx: Int,
+        sources: List<String> = emptyList(),
+        storageDir: File? = null,
+    ): TorrentEngine {
+        ensureStarted(context)
+        val srv = activeServer() ?: throw IllegalStateException("Built-in server failed to start")
+        val key = infoHash.lowercase()
+        cancelTask(key)
+        pinnedEngines[key] = fileIdx
+        val existing = srv.getEngine(key)
+        if (existing != null) {
+            existing.pinnedForDownload = true
+            val resolved = existing.resolveFileIndex(fileIdx)
+            if (resolved != null) existing.pinnedFileIndex = resolved
+            if (sources.isNotEmpty()) existing.addSources(sources)
+            existing.setPaused(false)
+            return existing
+        }
+        val dir = storageDir ?: File(context.applicationContext.filesDir, "offline/$key")
+        return srv.getOrCreatePinnedEngine(key, fileIdx, sources, dir).also {
+            it.setPaused(false)
+        }
+    }
+
+    /**
+     * Releases a download pin. When [destroyIfNoCursors] is true and no player is streaming this
+     * torrent, the engine is immediately shut down to save battery and heat.
+     */
+    fun unpinEngine(
+        infoHash: String,
+        destroyIfNoCursors: Boolean = true,
+        deleteCache: Boolean = true,
+    ) {
+        val key = infoHash.lowercase()
+        pinnedEngines.remove(key)
+        val srv = activeServer() ?: return
+        val eng = srv.getEngine(key) ?: return
+        eng.pinnedForDownload = false
+        eng.pinnedFileIndex = null
+        if (destroyIfNoCursors && !eng.hasActiveCursors()) {
+            cancelTask(key)
+            srv.removeEngine(key, deleteCache = deleteCache)
+        }
+    }
+
+    fun applyThermalThrottle(factor: Float) {
+        val srv = activeServer() ?: return
+        for (ih in srv.activeInfoHashes()) {
+            srv.getEngine(ih)?.thermalThrottleFactor = factor
+        }
+    }
+
+    /** Exposed for unit tests to inject a pre-started [StremioServer]. */
+    internal fun attachServerForTest(testServer: StremioServer?) {
+        cancelAllTasks()
+        pinnedEngines.clear()
+        synchronized(this) {
+            server = testServer
+        }
+    }
+
+    /** Exposed for JVM unit tests to pin an already-running engine without Android Context. */
+    internal fun pinExistingEngineForTest(infoHash: String, fileIdx: Int): TorrentEngine? {
+        val srv = activeServer() ?: return null
+        val key = infoHash.lowercase()
+        cancelTask(key)
+        pinnedEngines[key] = fileIdx
+        val eng = srv.getEngine(key) ?: return null
+        eng.pinnedForDownload = true
+        eng.resolveFileIndex(fileIdx)?.let { eng.pinnedFileIndex = it }
+        eng.setPaused(false)
+        return eng
+    }
+
     fun onPlaybackStarted(infoHash: String) {
         val key = infoHash.lowercase()
         cancelTask(key)
         val srv = activeServer() ?: return
-        // Tear down any other stale torrent engines so only the actively played swarm runs
+        // Tear down unpinned stale torrent engines, while keeping pinned offline downloads intact
         for (other in srv.activeInfoHashes()) {
-            if (other != key) {
+            if (other != key && !pinnedEngines.containsKey(other)) {
                 cancelTask(other)
-                srv.removeEngine(other)
+                srv.removeEngine(other, deleteCache = true)
             }
         }
         srv.resumeEngine(key)
+        onOtherPlaybackStarted?.invoke(key)
     }
 
     fun onPlaybackPaused(infoHash: String?) {
         val key = infoHash?.lowercase()?.takeIf { it.isNotBlank() } ?: return
+        if (pinnedEngines.containsKey(key)) return
         cancelTask(key)
         val future = lifecycleScheduler.schedule({
             pendingTasks.remove(key)
-            activeServer()?.pauseEngine(key)
+            if (!pinnedEngines.containsKey(key)) {
+                activeServer()?.pauseEngine(key)
+            }
         }, PAUSE_GRACE_SEC, TimeUnit.SECONDS)
         pendingTasks[key] = future
     }
@@ -96,7 +189,14 @@ object BuiltInServerController {
         val key = infoHash?.lowercase()?.takeIf { it.isNotBlank() }
         if (key == null) {
             cancelAllTasks()
-            srv.pauseAllEngines()
+            for (ih in srv.activeInfoHashes()) {
+                if (!pinnedEngines.containsKey(ih)) srv.pauseEngine(ih)
+            }
+            onPlaybackIdle?.invoke()
+            return
+        }
+        if (pinnedEngines.containsKey(key)) {
+            onPlaybackIdle?.invoke()
             return
         }
         // Immediately pause network/CPU work while keeping cache briefly for fast file switches
@@ -104,12 +204,25 @@ object BuiltInServerController {
         cancelTask(key)
         val future = lifecycleScheduler.schedule({
             pendingTasks.remove(key)
-            activeServer()?.removeEngine(key)
+            if (!pinnedEngines.containsKey(key)) {
+                activeServer()?.removeEngine(key, deleteCache = true)
+            }
         }, STOP_REMOVE_GRACE_SEC, TimeUnit.SECONDS)
         pendingTasks[key] = future
+        onPlaybackIdle?.invoke()
     }
 
     fun onCarDisconnected() {
+        val srv = activeServer()
+        if (srv != null && pinnedEngines.isNotEmpty()) {
+            for (ih in srv.activeInfoHashes()) {
+                if (!pinnedEngines.containsKey(ih)) {
+                    cancelTask(ih)
+                    srv.removeEngine(ih, deleteCache = true)
+                }
+            }
+            return
+        }
         cancelAllTasks()
         stop()
     }
@@ -132,6 +245,7 @@ object BuiltInServerController {
 
     fun stop() {
         cancelAllTasks()
+        pinnedEngines.clear()
         synchronized(this) {
             runCatching { server?.close() }
             server = null

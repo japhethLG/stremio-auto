@@ -20,6 +20,7 @@ import android.widget.Switch
 import android.widget.TextView
 import io.github.stremioauto.data.SubtitleSize
 import io.github.stremioauto.data.VideoAspect
+import io.github.stremioauto.offline.formatBytesShort
 import io.github.stremioauto.ui.weight
 import io.github.stremioauto.ui.UiColors
 import io.github.stremioauto.ui.accentButtonBg
@@ -97,83 +98,20 @@ class SettingsActivity : Activity() {
         body.addView(accountSection)
         renderAccountSection()
 
-        // 2. Streaming server
+        // 2. Built-in streaming server
         body.addView(sectionTitle("Streaming server", R.drawable.ic_layers))
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = null
             setPadding(dp(14), dp(10), dp(14), dp(12))
         }
-        val serverInput = styledInput("http://127.0.0.1:11470", "settings:server_url").apply {
-            setText(app.settings.serverUrl)
-        }
         serverStatusTv = TextView(this).apply {
             tag = "settings:server_status"
             setTextColor(UiColors.TEXT_SECONDARY)
             textSize = 12.5f
-            setPadding(0, dp(6), 0, dp(6))
+            text = "Starting built-in server…"
+            setPadding(0, dp(2), 0, dp(10))
         }
-        fun refreshServerUi(useBuiltIn: Boolean) {
-            serverInput.isEnabled = !useBuiltIn
-            serverInput.alpha = if (useBuiltIn) 0.45f else 1.0f
-            if (useBuiltIn) {
-                serverStatusTv.setTextColor(UiColors.TEXT_SECONDARY)
-                serverStatusTv.text = "Starting built-in server…"
-                scope.launch {
-                    try {
-                        val url = withContext(Dispatchers.IO) {
-                            app.settings.effectiveServerUrl(this@SettingsActivity)
-                        }
-                        if (app.settings.useBuiltInServer) {
-                            serverStatusTv.setTextColor(UiColors.BADGE_GREEN_TEXT)
-                            serverStatusTv.text = "● Built-in server active at $url"
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        if (app.settings.useBuiltInServer) {
-                            serverStatusTv.setTextColor(UiColors.ERROR)
-                            serverStatusTv.text = t.message ?: "Failed to start built-in server"
-                        }
-                    }
-                }
-            } else {
-                serverStatusTv.setTextColor(UiColors.TEXT_SECONDARY)
-                serverStatusTv.text = "Using external streaming server"
-            }
-        }
-        serverCard.addView(
-            toggleRow(
-                title = "Use built-in streaming server",
-                subtitle = "Streams BitTorrent peers directly on device",
-                tagName = "settings:builtin_server",
-                checked = app.settings.useBuiltInServer,
-            ) { checked ->
-                app.settings.useBuiltInServer = checked
-                refreshServerUi(checked)
-            },
-        )
-        serverCard.addView(cardDivider())
-        val serverRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, 0)
-            addView(serverInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(primaryButton("Test", "settings:server_test_btn") {
-                if (!app.settings.useBuiltInServer) {
-                    app.settings.serverUrl = serverInput.text.toString()
-                }
-                serverStatusTv.text = "Testing…"
-                scope.launch {
-                    val ok = app.repository.isStreamingServerReachable()
-                    serverStatusTv.setTextColor(if (ok) UiColors.BADGE_GREEN_TEXT else UiColors.ERROR)
-                    serverStatusTv.text = if (ok) "● Connected to streaming server" else "Server unreachable"
-                }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(8)
-            })
-        }
-        serverCard.addView(serverRow)
         serverCard.addView(serverStatusTv)
         serverCard.addView(cardDivider())
         serverCard.addView(
@@ -186,8 +124,97 @@ class SettingsActivity : Activity() {
                 app.settings.torrentWindowedStreaming = checked
             },
         )
-        refreshServerUi(app.settings.useBuiltInServer)
+        scope.launch {
+            try {
+                val url = withContext(Dispatchers.IO) {
+                    app.settings.effectiveServerUrl(this@SettingsActivity)
+                }
+                serverStatusTv.setTextColor(UiColors.BADGE_GREEN_TEXT)
+                serverStatusTv.text = "● Built-in server active at $url"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                serverStatusTv.setTextColor(UiColors.ERROR)
+                serverStatusTv.text = t.message ?: "Failed to start built-in server"
+            }
+        }
         body.addView(serverCard)
+
+        // 3. Offline & Downloads
+        body.addView(sectionTitle("Offline & downloads", R.drawable.ic_download))
+        val offlineCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = null
+            setPadding(dp(14), dp(8), dp(14), dp(12))
+        }
+        offlineCard.addView(
+            toggleRow(
+                title = "Download on Wi-Fi only",
+                subtitle = "Prevents accidental mobile data usage for offline downloads",
+                tagName = "settings:dl_wifi_only",
+                checked = app.settings.downloadWifiOnly,
+            ) { checked -> app.settings.downloadWifiOnly = checked },
+        )
+        offlineCard.addView(cardDivider())
+        offlineCard.addView(
+            toggleRow(
+                title = "Pause downloads while streaming",
+                subtitle = "Pauses background queue while watching another title online",
+                tagName = "settings:dl_pause_streaming",
+                checked = app.settings.pauseDownloadsWhileStreaming,
+            ) { checked -> app.settings.pauseDownloadsWhileStreaming = checked },
+        )
+        offlineCard.addView(cardDivider())
+        offlineCard.addView(
+            toggleRow(
+                title = "Thermal & battery protection",
+                subtitle = "Throttles or pauses downloads if phone heats up or battery is below 15%",
+                tagName = "settings:dl_thermal",
+                checked = app.settings.downloadThermalProtection,
+            ) { checked -> app.settings.downloadThermalProtection = checked },
+        )
+        offlineCard.addView(cardDivider())
+        offlineCard.addView(
+            toggleRow(
+                title = "Auto-delete watched downloads",
+                subtitle = "Automatically frees space once a downloaded title is finished",
+                tagName = "settings:dl_auto_delete",
+                checked = app.settings.autoDeleteWatchedDownloads,
+            ) { checked -> app.settings.autoDeleteWatchedDownloads = checked },
+        )
+        offlineCard.addView(cardDivider())
+
+        val limitOptions = listOf(
+            0L to "Unlimited",
+            5L * 1024L * 1024L * 1024L to "5 GB",
+            10L * 1024L * 1024L * 1024L to "10 GB",
+            25L * 1024L * 1024L * 1024L to "25 GB",
+            50L * 1024L * 1024L * 1024L to "50 GB",
+        )
+        fun limitLabel(bytes: Long): String = limitOptions.firstOrNull { it.first == bytes }?.second ?: "Unlimited"
+        val limitBtn = secondaryButton("Storage limit: ${limitLabel(app.settings.downloadStorageLimitBytes)}", "settings:dl_storage_limit") {}
+        limitBtn.setOnClickListener {
+            val curIdx = limitOptions.indexOfFirst { it.first == app.settings.downloadStorageLimitBytes }.coerceAtLeast(0)
+            val next = limitOptions[(curIdx + 1) % limitOptions.size]
+            app.settings.downloadStorageLimitBytes = next.first
+            limitBtn.text = "Storage limit: ${next.second}"
+        }
+        offlineCard.addView(limitBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(8)
+        })
+
+        lateinit var clearDlBtn: Button
+        fun clearLabel(): String {
+            val used = app.downloads.usedSpaceBytes()
+            return if (used > 0L) "Clear all downloads (${formatBytesShort(used)})" else "Clear all downloads (0 B)"
+        }
+        clearDlBtn = secondaryButton(clearLabel(), "settings:dl_clear_all") {
+            app.downloads.clearAll()
+            clearDlBtn.text = clearLabel()
+        }
+        offlineCard.addView(clearDlBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        body.addView(offlineCard)
 
         // 4. Playback & Language preferences
         body.addView(sectionTitle("Player & car", R.drawable.ic_tune))

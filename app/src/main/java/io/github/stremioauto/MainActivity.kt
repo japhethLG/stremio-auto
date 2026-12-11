@@ -509,32 +509,6 @@ class MainActivity : Activity() {
     }
 
     private fun refreshBanners() {
-        bannersContainer.removeAllViews()
-        if (app.settings.torrentServerWarned) {
-            scope.launch {
-                val reachable = app.repository.isStreamingServerReachable()
-                if (!reachable) {
-                    bannersContainer.removeAllViews()
-                    bannersContainer.addView(
-                        makeBanner(
-                            tagName = "banner:server",
-                            accentColor = UiColors.BADGE_AMBER_TEXT,
-                            text = "Streaming server (${app.settings.serverUrl}) unreachable.",
-                            actionLabel = "Configure",
-                            onAction = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                            onDismiss = {
-                                app.settings.torrentServerWarned = false
-                                refreshBanners()
-                            },
-                        ),
-                    )
-                } else {
-                    app.settings.torrentServerWarned = false
-                    showPrimaryIdleBanner()
-                }
-            }
-            return
-        }
         showPrimaryIdleBanner()
     }
 

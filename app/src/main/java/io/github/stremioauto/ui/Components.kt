@@ -27,6 +27,7 @@ import coil.ImageLoader
 import io.github.stremioauto.R
 import io.github.stremioauto.data.ContinueWatchingEntry
 import io.github.stremioauto.data.formatRatingValue
+import io.github.stremioauto.offline.DownloadRecord
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -41,6 +42,7 @@ data class BoardCardItem(
     val imdbRating: String? = null,
     val progressFraction: Float = 0f,
     val continueEntry: ContinueWatchingEntry? = null,
+    val downloadRecord: DownloadRecord? = null,
 )
 
 /** A diamond with a play triangle, drawn in the brand gradient: the app's mark in the top bar and car rail. */

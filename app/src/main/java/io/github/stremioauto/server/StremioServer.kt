@@ -262,6 +262,72 @@ class StremioServer(
         return eng
     }
 
+    /** Creates or pins a file-scoped engine for offline downloads (loading saved metadata/bitfield if present). */
+    fun getOrCreatePinnedEngine(
+        infoHashLower: String,
+        fileIdx: Int,
+        sources: List<String> = emptyList(),
+        storageDir: File,
+    ): TorrentEngine {
+        if (!running.get()) throw IllegalStateException("Server stopped")
+        val existing = engines[infoHashLower]
+        if (existing != null) {
+            existing.pinnedForDownload = true
+            val resolved = existing.resolveFileIndex(fileIdx)
+            if (resolved != null) existing.pinnedFileIndex = resolved
+            existing.setPaused(false)
+            if (sources.isNotEmpty()) existing.addSources(sources)
+            return existing
+        }
+        val cachedMeta = PieceStore.loadMetainfo(storageDir)
+        val maxConn = synchronized(settingsLock) {
+            settingsValues["btMaxConnections"]?.jsonPrimitive?.intOrNull ?: defaultMaxConnections
+        }
+        val hsTimeout = synchronized(settingsLock) {
+            settingsValues["btHandshakeTimeout"]?.jsonPrimitive?.intOrNull ?: 20_000
+        }
+        val created = TorrentEngine(
+            infoHashHex = infoHashLower,
+            cacheDir = storageDir,
+            http = httpClient,
+            initialMetainfo = cachedMeta,
+            maxConnections = maxConn,
+            handshakeTimeoutMs = hsTimeout,
+            enableListener = true,
+            allowSeeding = allowSeeding,
+            windowedStreamingProvider = windowedStreamingProvider,
+            softSpeedLimitBytesPerSec = softSpeedLimitBytesPerSec,
+            targetFileIndex = fileIdx,
+            customStorageDir = storageDir,
+        ).apply {
+            pinnedForDownload = true
+        }
+        val prev = engines.putIfAbsent(infoHashLower, created)
+        val eng = if (prev != null) {
+            created.destroy(deleteCache = false)
+            prev.pinnedForDownload = true
+            prev.resolveFileIndex(fileIdx)?.let { prev.pinnedFileIndex = it }
+            prev
+        } else {
+            created
+        }
+        if (!running.get()) {
+            removeEngine(infoHashLower, deleteCache = false)
+            throw IllegalStateException("Server stopped")
+        }
+        val effectiveSources = buildList {
+            addAll(sources)
+            if (sources.isEmpty()) {
+                addAll(defaultTrackers)
+                if (enableDhtFallback) add("dht:$infoHashLower")
+            }
+        }
+        if (effectiveSources.isNotEmpty()) {
+            eng.addSources(effectiveSources)
+        }
+        return eng
+    }
+
     fun activeEngineCount(): Int = engines.size
 
     fun activeInfoHashes(): Set<String> = engines.keys.toSet()
@@ -278,13 +344,13 @@ class StremioServer(
         for (eng in engines.values) eng.setPaused(true)
     }
 
-    fun removeEngine(infoHash: String) {
-        engines.remove(infoHash.lowercase())?.destroy(deleteCache = true)
+    fun removeEngine(infoHash: String, deleteCache: Boolean = true) {
+        engines.remove(infoHash.lowercase())?.destroy(deleteCache = deleteCache)
     }
 
     fun removeAllEngines() {
         val keys = engines.keys.toList()
-        for (k in keys) removeEngine(k)
+        for (k in keys) removeEngine(k, deleteCache = true)
     }
 
     // ---------------------------------------------------------------------------------------------

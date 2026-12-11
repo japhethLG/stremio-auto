@@ -82,6 +82,12 @@ class SessionBridge(
 
         override fun onPlayFromMediaId(mediaId: String, extras: Bundle?) {
             val app = AppGraph.get(context)
+            val dl = app.downloads.findCompleted(mediaId)
+            if (dl != null) {
+                val resumePos = app.progress.resumePositionMs(dl.videoId, dl.streamJson)
+                onPlayRequest(dl.toPlayRequest(startPositionMs = resumePos))
+                return
+            }
             val entry = app.progress.get(mediaId) ?: return
             val raw = entry.streamJson ?: return
             val resumePos = app.progress.resumePositionMs(entry.videoId, raw)

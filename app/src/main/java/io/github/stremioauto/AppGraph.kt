@@ -7,6 +7,7 @@ import io.github.stremioauto.data.ProgressStore
 import io.github.stremioauto.data.Repository
 import io.github.stremioauto.data.Settings
 import io.github.stremioauto.data.StremioApi
+import io.github.stremioauto.offline.OfflineDownloadManager
 import io.github.stremioauto.server.BuiltInServerController
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -74,6 +75,13 @@ object AppGraph {
         val repository: Repository = Repository(http, api, settings, account, progress) {
             settings.effectiveServerUrl(context)
         }
+        val downloads: OfflineDownloadManager = OfflineDownloadManager(
+            context = context,
+            http = http,
+            settings = settings,
+            progress = progress,
+            repositoryProvider = { repository },
+        )
     }
 
     fun get(context: Context): Container {
@@ -85,6 +93,7 @@ object AppGraph {
 
     fun resetForTest() {
         synchronized(this) {
+            instance?.downloads?.closeForTest()
             BuiltInServerController.stop()
             instance?.repository?.invalidateAll()
             instance = null

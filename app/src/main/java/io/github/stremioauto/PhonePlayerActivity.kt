@@ -112,7 +112,7 @@ class PhonePlayerActivity : Activity() {
             CarLink.host?.handoffToPhone()
         }
 
-        player = CarPlayer(this, app.settings, isCarPlayback = false)
+        player = CarPlayer(this, app.settings, isCarPlayback = false, downloads = app.downloads)
         sessionBridge = SessionBridge(
             context = this,
             player = player,
