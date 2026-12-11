@@ -25,8 +25,8 @@ data class TorrentLiveStats(
  * engine pause/teardown when playback stops or Android Auto disconnects.
  */
 object BuiltInServerController {
-    private const val MOBILE_MAX_CONNECTIONS = 20
-    private const val MOBILE_SOFT_SPEED_LIMIT_BPS = 4L * 1024L * 1024L // ~32 Mbps once buffered ahead
+    private const val MOBILE_MAX_CONNECTIONS = 35
+    private const val MOBILE_SOFT_SPEED_LIMIT_BPS = 8L * 1024L * 1024L // ~64 Mbps once buffered ahead
     private const val PAUSE_GRACE_SEC = 10L
     private const val STOP_REMOVE_GRACE_SEC = 15L
 

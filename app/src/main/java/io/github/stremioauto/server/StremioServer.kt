@@ -222,9 +222,12 @@ class StremioServer(
         val maxConn = synchronized(settingsLock) {
             settingsValues["btMaxConnections"]?.jsonPrimitive?.intOrNull ?: 55
         }
-        val hsTimeout = synchronized(settingsLock) {
-            settingsValues["btHandshakeTimeout"]?.jsonPrimitive?.intOrNull ?: 20_000
-        }
+        val hsTimeout = minOf(
+            synchronized(settingsLock) {
+                settingsValues["btHandshakeTimeout"]?.jsonPrimitive?.intOrNull ?: 6_000
+            },
+            6_000,
+        )
         val created = TorrentEngine(
             infoHashHex = infoHashLower,
             cacheDir = File(cacheRoot, infoHashLower),
@@ -251,7 +254,7 @@ class StremioServer(
 
         val effectiveSources = buildList {
             addAll(sources)
-            if (sources.isEmpty() && initialMetainfo == null) {
+            if (initialMetainfo == null) {
                 addAll(defaultTrackers)
                 if (enableDhtFallback) add("dht:$infoHashLower")
             }
@@ -283,9 +286,12 @@ class StremioServer(
         val maxConn = synchronized(settingsLock) {
             settingsValues["btMaxConnections"]?.jsonPrimitive?.intOrNull ?: defaultMaxConnections
         }
-        val hsTimeout = synchronized(settingsLock) {
-            settingsValues["btHandshakeTimeout"]?.jsonPrimitive?.intOrNull ?: 20_000
-        }
+        val hsTimeout = minOf(
+            synchronized(settingsLock) {
+                settingsValues["btHandshakeTimeout"]?.jsonPrimitive?.intOrNull ?: 6_000
+            },
+            6_000,
+        )
         val created = TorrentEngine(
             infoHashHex = infoHashLower,
             cacheDir = storageDir,
@@ -317,10 +323,8 @@ class StremioServer(
         }
         val effectiveSources = buildList {
             addAll(sources)
-            if (sources.isEmpty()) {
-                addAll(defaultTrackers)
-                if (enableDhtFallback) add("dht:$infoHashLower")
-            }
+            addAll(defaultTrackers)
+            if (enableDhtFallback) add("dht:$infoHashLower")
         }
         if (effectiveSources.isNotEmpty()) {
             eng.addSources(effectiveSources)
@@ -811,7 +815,7 @@ class StremioServer(
         val eng = getOrCreateEngine(ih, initialMetainfo = null, sources = sources)
 
         // Wait for metadata (matching server.js createEngine waiting for engine.ready)
-        val meta = runCatching { eng.awaitMetadata(timeoutMs = 25_000L) }.getOrNull()
+        val meta = runCatching { eng.awaitMetadata(timeoutMs = 35_000L) }.getOrNull()
         if (meta == null) {
             writeJson(out, 200, corsHeaders(req), eng.statsJson().toString())
             return
@@ -856,7 +860,7 @@ class StremioServer(
 
         val eng = getOrCreateEngine(ih, initialMetainfo = null, sources = trackers)
         eng.setPaused(false)
-        val meta = runCatching { eng.awaitMetadata(timeoutMs = 25_000L) }.getOrNull()
+        val meta = runCatching { eng.awaitMetadata(timeoutMs = 35_000L) }.getOrNull()
         if (meta == null) {
             writeResponse(out, 500, "Internal Server Error", dlna, ByteArray(0))
             return
@@ -1252,6 +1256,10 @@ class StremioServer(
             "tracker:udp://open.stealth.si:80/announce",
             "tracker:udp://tracker.torrent.eu.org:451/announce",
             "tracker:udp://exodus.desync.com:6969/announce",
+            "tracker:udp://open.demonii.com:1337/announce",
+            "tracker:udp://tracker.openbittorrent.com:6969/announce",
+            "tracker:udp://tracker.dler.org:6969/announce",
+            "tracker:udp://tracker.moeking.me:6969/announce",
         )
     }
 }

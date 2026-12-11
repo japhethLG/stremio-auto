@@ -39,13 +39,23 @@ class PeerWire(
         fun onBlockReceived(wire: PeerWire, pieceIndex: Int, begin: Int, data: ByteArray)
         fun onWireReady(wire: PeerWire)
         fun onWireClosed(wire: PeerWire)
+        fun onPexPeersReceived(peers: List<PeerAddress>) {}
     }
 
     private val writeLock = Any()
     private val socketLock = Any()
+    private val speedLock = Any()
     private val closed = AtomicBoolean(false)
     @Volatile private var socket: Socket? = inboundSocket
     @Volatile private var out: DataOutputStream? = null
+
+    val createdAtMs: Long = System.currentTimeMillis()
+    @Volatile var handshakeCompleted: Boolean = false
+        private set
+    @Volatile var connectedAtMs: Long = 0L
+        private set
+    @Volatile var lastBlockAtMs: Long = 0L
+        private set
 
     @Volatile var peerChoking: Boolean = true
         private set
@@ -59,30 +69,61 @@ class PeerWire(
         private set
     @Volatile var remoteUtMetadataId: Int = 0
         private set
+    @Volatile var remoteUtPexId: Int = 0
+        private set
     @Volatile var remoteMetadataSize: Int = 0
         private set
 
     private val peerPieces = BitSet()
     val inFlight = ConcurrentHashMap<BlockRequest, Long>()
     private val metadataRequested = ConcurrentHashMap.newKeySet<Int>()
+    @Volatile private var lastMetaRequestAtMs: Long = 0L
 
     private val downloadedBytes = AtomicLong(0L)
     private val uploadedBytes = AtomicLong(0L)
-    private val startedAtMs = System.currentTimeMillis()
+    private val downBucketSec = LongArray(SPEED_WINDOW_BUCKETS)
+    private val downBucketBytes = LongArray(SPEED_WINDOW_BUCKETS)
+    private val upBucketSec = LongArray(SPEED_WINDOW_BUCKETS)
+    private val upBucketBytes = LongArray(SPEED_WINDOW_BUCKETS)
 
     val downloaded: Long get() = downloadedBytes.get()
     val uploaded: Long get() = uploadedBytes.get()
     val isClosed: Boolean get() = closed.get()
 
-    fun downloadSpeed(): Long {
-        val elapsedSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).coerceAtLeast(1L)
-        return downloadedBytes.get() / elapsedSec
+    private fun recordSpeedBytes(bucketSec: LongArray, bucketBytes: LongArray, bytes: Long) {
+        val sec = System.currentTimeMillis() / 1000L
+        val slot = (sec % SPEED_WINDOW_BUCKETS).toInt()
+        synchronized(speedLock) {
+            if (bucketSec[slot] != sec) {
+                bucketSec[slot] = sec
+                bucketBytes[slot] = bytes
+            } else {
+                bucketBytes[slot] += bytes
+            }
+        }
     }
 
-    fun uploadSpeed(): Long {
-        val elapsedSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).coerceAtLeast(1L)
-        return uploadedBytes.get() / elapsedSec
+    private fun computeRollingSpeed(bucketSec: LongArray, bucketBytes: LongArray): Long {
+        val nowSec = System.currentTimeMillis() / 1000L
+        var total = 0L
+        var activeSpan = 1L
+        synchronized(speedLock) {
+            var oldest = nowSec
+            for (i in 0 until SPEED_WINDOW_BUCKETS) {
+                val s = bucketSec[i]
+                if (s > 0L && nowSec - s in 0L until SPEED_WINDOW_SEC) {
+                    total += bucketBytes[i]
+                    if (s < oldest) oldest = s
+                }
+            }
+            activeSpan = (nowSec - oldest + 1L).coerceIn(1L, SPEED_WINDOW_SEC)
+        }
+        return total / activeSpan
     }
+
+    fun downloadSpeed(): Long = computeRollingSpeed(downBucketSec, downBucketBytes)
+
+    fun uploadSpeed(): Long = computeRollingSpeed(upBucketSec, upBucketBytes)
 
     fun hasPiece(index: Int): Boolean = synchronized(peerPieces) { peerPieces.get(index) }
 
@@ -106,7 +147,8 @@ class PeerWire(
             }
             activeSocket = s
             if (inboundSocket == null) {
-                s.connect(InetSocketAddress(address.host, address.port), handshakeTimeoutMs)
+                val connectTimeout = minOf(handshakeTimeoutMs, MAX_CONNECT_TIMEOUT_MS).coerceAtLeast(1_000)
+                s.connect(InetSocketAddress(address.host, address.port), connectTimeout)
             }
             if (closed.get()) return
             s.tcpNoDelay = true
@@ -124,6 +166,8 @@ class PeerWire(
                 if (!readHandshake(input)) return
             }
 
+            handshakeCompleted = true
+            connectedAtMs = System.currentTimeMillis()
             s.soTimeout = 60_000
             if (remoteSupportsExt) {
                 sendExtendedHandshake()
@@ -199,12 +243,35 @@ class PeerWire(
 
     private fun sendExtendedHandshake() {
         val map = LinkedHashMap<String, BValue>()
-        map["m"] = Bencode.dictOf("ut_metadata" to Bencode.int(LOCAL_UT_METADATA_ID))
+        map["m"] = Bencode.dictOf(
+            "ut_metadata" to Bencode.int(LOCAL_UT_METADATA_ID),
+            "ut_pex" to Bencode.int(LOCAL_UT_PEX_ID),
+        )
         callbacks.getRawInfoBytes()?.let { raw ->
             map["metadata_size"] = Bencode.int(raw.size)
         }
         val payload = Bencode.encode(BValue.BDict(map))
         sendExtended(0, payload)
+    }
+
+    /** Sends a BEP-11 ut_pex message advertising compact IPv4 [added] peers to this remote peer. */
+    fun sendPexPeers(added: List<PeerAddress>) {
+        if (closed.get() || remoteUtPexId <= 0 || added.isEmpty()) return
+        val compact = ByteArrayOutputStream(added.size * 6)
+        for (p in added) {
+            if (p.port !in 1..65535) continue
+            val parts = p.host.split('.')
+            if (parts.size != 4) continue
+            val octets = parts.mapNotNull { it.toIntOrNull() }
+            if (octets.size != 4 || octets.any { it !in 0..255 }) continue
+            for (o in octets) compact.write(o)
+            compact.write((p.port ushr 8) and 0xFF)
+            compact.write(p.port and 0xFF)
+        }
+        val bytes = compact.toByteArray()
+        if (bytes.isEmpty()) return
+        val payload = Bencode.encode(Bencode.dictOf("added" to BValue.BBytes(bytes)))
+        runCatching { sendExtended(remoteUtPexId, payload) }
     }
 
     private fun sendInitialBitfieldAndUnchoke() {
@@ -283,6 +350,7 @@ class PeerWire(
                             block.copyInto(msg, 8)
                             sendMessage(MSG_PIECE, msg)
                             uploadedBytes.addAndGet(block.size.toLong())
+                            recordSpeedBytes(upBucketSec, upBucketBytes, block.size.toLong())
                         }
                     }
                 }
@@ -293,7 +361,9 @@ class PeerWire(
                     val begin = readInt(payload, 4)
                     val block = payload.copyOfRange(8, payload.size)
                     inFlight.remove(BlockRequest(idx, begin, block.size))
+                    lastBlockAtMs = System.currentTimeMillis()
                     downloadedBytes.addAndGet(block.size.toLong())
+                    recordSpeedBytes(downBucketSec, downBucketBytes, block.size.toLong())
                     callbacks.onBlockReceived(this, idx, begin, block)
                     pumpRequests()
                 }
@@ -313,12 +383,22 @@ class PeerWire(
             val dict = runCatching { Bencode.decode(body) as? BValue.BDict }.getOrNull() ?: return
             val m = dict.getDict("m")
             remoteUtMetadataId = m?.getLong("ut_metadata")?.toInt() ?: 0
+            remoteUtPexId = m?.getLong("ut_pex")?.toInt() ?: 0
             remoteMetadataSize = dict.getLong("metadata_size")?.toInt() ?: 0
             if (remoteMetadataSize > 0) {
                 callbacks.onMetadataSizeKnown(remoteMetadataSize)
                 if (callbacks.getRawInfoBytes() == null && remoteUtMetadataId > 0) {
                     requestMissingMetadata()
                 }
+            }
+            return
+        }
+        if (extId == LOCAL_UT_PEX_ID) {
+            val dict = runCatching { Bencode.decode(body) as? BValue.BDict }.getOrNull() ?: return
+            val added = dict.getBytes("added") ?: return
+            val peers = PeerDiscovery.parseCompactPeers(added)
+            if (peers.isNotEmpty()) {
+                callbacks.onPexPeersReceived(peers)
             }
             return
         }
@@ -373,13 +453,20 @@ class PeerWire(
 
     fun requestMissingMetadata() {
         if (remoteUtMetadataId <= 0 || remoteMetadataSize <= 0 || callbacks.getRawInfoBytes() != null) return
+        val now = System.currentTimeMillis()
+        if (metadataRequested.isNotEmpty() && now - lastMetaRequestAtMs > 5_000L) {
+            metadataRequested.clear()
+        }
         val totalPieces = (remoteMetadataSize + METADATA_PIECE_SIZE - 1) / METADATA_PIECE_SIZE
+        var sentAny = false
         for (i in 0 until totalPieces) {
             if (metadataRequested.add(i)) {
                 val req = Bencode.encode(Bencode.dictOf("msg_type" to Bencode.int(0), "piece" to Bencode.int(i)))
                 sendExtended(remoteUtMetadataId, req)
+                sentAny = true
             }
         }
+        if (sentAny) lastMetaRequestAtMs = now
     }
 
     fun notifyMetainfoAvailable() {
@@ -459,11 +546,15 @@ class PeerWire(
         private val PROTOCOL_BYTES = "BitTorrent protocol".toByteArray(Charsets.US_ASCII)
         private val EMPTY = ByteArray(0)
         private const val LOCAL_UT_METADATA_ID = 1
+        private const val LOCAL_UT_PEX_ID = 2
+        private const val MAX_CONNECT_TIMEOUT_MS = 4_000
+        private const val SPEED_WINDOW_SEC = 4L
+        private const val SPEED_WINDOW_BUCKETS = 5
         const val METADATA_PIECE_SIZE = 16384
         const val BLOCK_SIZE = 16384
         const val MAX_BLOCK_REQUEST_BYTES = PieceStore.MAX_BLOCK_REQUEST_BYTES
         private const val MAX_PIECES = 262_144
-        private const val MAX_PIPELINE = 16
+        private const val MAX_PIPELINE = 48
 
         private const val MSG_CHOKE = 0
         private const val MSG_UNCHOKE = 1

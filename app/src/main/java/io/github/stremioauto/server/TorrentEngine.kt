@@ -14,9 +14,11 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -69,6 +71,10 @@ class TorrentEngine(
     private val ioPool = Executors.newCachedThreadPool { r ->
         Thread(r, "bt-${infoHashHex.take(6)}").apply { isDaemon = true }
     }
+    private val watchdogExec = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "bt-wd-${infoHashHex.take(6)}").apply { isDaemon = true }
+    }
+    private var watchdogFuture: ScheduledFuture<*>? = null
     private val closed = AtomicBoolean(false)
     private val paused = AtomicBoolean(false)
     private val connectionTries = AtomicInteger(0)
@@ -78,6 +84,9 @@ class TorrentEngine(
     private val wires = CopyOnWriteArrayList<PeerWire>()
     private val connectingOrConnected = ConcurrentHashMap.newKeySet<PeerAddress>()
     private val knownPeers = ConcurrentHashMap.newKeySet<PeerAddress>()
+    private val pendingPeers = ConcurrentLinkedQueue<PeerAddress>()
+    private val pendingPeerSet = ConcurrentHashMap.newKeySet<PeerAddress>()
+    private val dialLock = Any()
 
     // Streaming cursors & piece assembly
     private class StreamCursor(val fileStartPiece: Int, val fileEndPiece: Int, @Volatile var currentPiece: Int)
@@ -91,9 +100,9 @@ class TorrentEngine(
         var receivedCount = 0
 
         @Synchronized
-        fun nextMissingBlock(nowMs: Long): BlockRequest? {
+        fun nextMissingBlock(nowMs: Long, retryMs: Long = 3500L): BlockRequest? {
             for (b in 0 until blockCount) {
-                if (!received[b] && nowMs - requestedAt[b] > 3500L) {
+                if (!received[b] && nowMs - requestedAt[b] > retryMs) {
                     requestedAt[b] = nowMs
                     val begin = b * PeerWire.BLOCK_SIZE
                     val len = minOf(PeerWire.BLOCK_SIZE, totalLen - begin)
@@ -235,6 +244,18 @@ class TorrentEngine(
             if (wire.downloaded == 0L && !closed.get()) {
                 discovery.markPeerFailed(wire.address)
             }
+            if (!closed.get() && !paused.get()) {
+                dispatchAsync { drainPendingPeers() }
+            }
+        }
+
+        override fun onPexPeersReceived(peers: List<PeerAddress>) {
+            if (closed.get() || paused.get()) return
+            for (p in peers) {
+                if (p.port in 1..65535 && !discovery.isPeerBackedOff(p)) {
+                    connectPeer(p)
+                }
+            }
         }
     }
 
@@ -246,10 +267,38 @@ class TorrentEngine(
             if (listenerSocket != null) {
                 ioPool.execute { acceptInboundLoop(listenerSocket) }
             }
+            watchdogFuture = watchdogExec.scheduleWithFixedDelay(
+                { runCatching { tickWatchdog() } },
+                1_000L,
+                1_000L,
+                TimeUnit.MILLISECONDS,
+            )
         } catch (t: Throwable) {
             runCatching { listenerSocket?.close() }
+            watchdogExec.shutdownNow()
             ioPool.shutdownNow()
             throw t
+        }
+    }
+
+    private fun tickWatchdog() {
+        if (closed.get() || paused.get()) return
+        drainPendingPeers()
+        val meta = metainfo
+        if (meta == null) {
+            for (w in wires) {
+                if (w.handshakeCompleted && w.remoteUtMetadataId > 0) {
+                    dispatchAsync { w.requestMissingMetadata() }
+                }
+            }
+            return
+        }
+        val store = pieceStore ?: return
+        if (store.isComplete()) return
+        for (w in wires) {
+            if (w.handshakeCompleted && !w.peerChoking) {
+                dispatchAsync { w.pumpRequests() }
+            }
         }
     }
 
@@ -347,7 +396,17 @@ class TorrentEngine(
         val prev = paused.getAndSet(isPaused)
         if (prev && !isPaused && !closed.get()) {
             dispatchAsync {
+                drainPendingPeers()
                 for (w in wires) w.ensureInterestedAndPump()
+            }
+        }
+    }
+
+    /** Exposed for unit tests: broadcasts [peers] over BEP-11 ut_pex to all connected peers supporting PEX. */
+    internal fun broadcastPexForTest(peers: List<PeerAddress>) {
+        for (w in wires) {
+            if (w.handshakeCompleted && w.remoteUtPexId > 0) {
+                w.sendPexPeers(peers)
             }
         }
     }
@@ -356,9 +415,25 @@ class TorrentEngine(
         if (closed.get() || paused.get()) return
         if (address.port == listenPort && (address.host == "127.0.0.1" || address.host == "localhost")) return
         knownPeers.add(address)
-        if (wires.size >= effectiveMaxConnections()) return
-        if (!connectingOrConnected.add(address)) return
+        if (connectingOrConnected.contains(address)) return
 
+        val shouldDialNow = synchronized(dialLock) {
+            val established = wires.count { it.handshakeCompleted }
+            val dialing = wires.count { !it.handshakeCompleted }
+            if (established < effectiveMaxConnections() && dialing < MAX_CONCURRENT_DIALS) {
+                connectingOrConnected.add(address)
+            } else {
+                false
+            }
+        }
+        if (shouldDialNow) {
+            dialPeerNow(address)
+        } else if (pendingPeers.size < MAX_PENDING_PEERS && pendingPeerSet.add(address)) {
+            pendingPeers.offer(address)
+        }
+    }
+
+    private fun dialPeerNow(address: PeerAddress) {
         connectionTries.incrementAndGet()
         val wire = PeerWire(
             address = address,
@@ -377,6 +452,47 @@ class TorrentEngine(
             connectingOrConnected.remove(address)
             wire.close()
         }
+    }
+
+    private fun drainPendingPeers() {
+        if (closed.get() || paused.get() || pendingPeers.isEmpty()) return
+        val maxConn = effectiveMaxConnections()
+        val toDial = ArrayList<PeerAddress>()
+        val toEvict = ArrayList<PeerWire>()
+
+        synchronized(dialLock) {
+            var established = wires.count { it.handshakeCompleted }
+            var dialing = wires.count { !it.handshakeCompleted }
+
+            // If full of established peers but short on unchoked seeders, evict up to 2 stale choked peers
+            if (established >= maxConn && pendingPeers.isNotEmpty()) {
+                val unchoked = wires.count { it.handshakeCompleted && !it.peerChoking }
+                if (unchoked < HEALTHY_PEER_TARGET) {
+                    val now = System.currentTimeMillis()
+                    val stale = wires.filter {
+                        it.handshakeCompleted &&
+                            it.peerChoking &&
+                            it.downloaded == 0L &&
+                            it.connectedAtMs > 0L &&
+                            now - it.connectedAtMs > CHOKED_EVICT_AGE_MS
+                    }.take(2)
+                    toEvict.addAll(stale)
+                    established = (established - stale.size).coerceAtLeast(0)
+                }
+            }
+
+            while (established + toDial.size < maxConn && dialing + toDial.size < MAX_CONCURRENT_DIALS) {
+                val next = pendingPeers.poll() ?: break
+                pendingPeerSet.remove(next)
+                if (discovery.isPeerBackedOff(next)) continue
+                if (connectingOrConnected.add(next)) {
+                    toDial.add(next)
+                }
+            }
+        }
+
+        for (stale in toEvict) stale.close()
+        for (addr in toDial) dialPeerNow(addr)
     }
 
     /** Populates all pieces locally so this engine acts as a full seeder on [listenPort]. */
@@ -483,6 +599,15 @@ class TorrentEngine(
                 }
             }
 
+            val urgentPieces = HashSet<Int>()
+            for (c in activeCursors) {
+                val cur = c.currentPiece.coerceIn(c.fileStartPiece, c.fileEndPiece)
+                urgentPieces.add(cur)
+                urgentPieces.add((cur + 1).coerceAtMost(c.fileEndPiece))
+                urgentPieces.add(c.fileStartPiece)
+                urgentPieces.add(c.fileEndPiece)
+            }
+
             for (pieceIdx in priorityPieces) {
                 if (out.size >= maxCount) break
                 if (!wire.hasPiece(pieceIdx) || store.hasPiece(pieceIdx)) continue
@@ -491,8 +616,9 @@ class TorrentEngine(
                 val buf = existing ?: inProgressPieces.computeIfAbsent(pieceIdx) {
                     PieceBuffer(pieceIdx, meta.pieceSize(pieceIdx))
                 }
+                val retryMs = if (pieceIdx in urgentPieces) URGENT_BLOCK_RETRY_MS else NORMAL_BLOCK_RETRY_MS
                 while (out.size < maxCount) {
-                    val req = buf.nextMissingBlock(now) ?: break
+                    val req = buf.nextMissingBlock(now, retryMs) ?: break
                     out.add(req)
                 }
             }
@@ -538,7 +664,7 @@ class TorrentEngine(
                 val globalOffset = file.offset + filePos
                 val curPiece = (globalOffset / meta.pieceLength).toInt()
                 cursor?.currentPiece = curPiece
-                val chunk = store.readBlocking(globalOffset, remaining, timeoutMs = 30_000L) { needed ->
+                val chunk = store.readBlocking(globalOffset, remaining, timeoutMs = 35_000L) { needed ->
                     cursor?.currentPiece = needed
                     prioritizePiece(needed)
                 } ?: return -1
@@ -677,9 +803,14 @@ class TorrentEngine(
             pieceStore.also { pieceStore = null }
         }
         discovery.stop()
+        watchdogFuture?.cancel(true)
+        watchdogFuture = null
+        watchdogExec.shutdownNow()
         runCatching { listenerSocket?.close() }
         for (w in wires.toList()) w.close()
         wires.clear()
+        pendingPeers.clear()
+        pendingPeerSet.clear()
         cursors.clear()
         inProgressPieces.clear()
         storeToClose?.close(deleteFiles = deleteCache)
@@ -691,7 +822,12 @@ class TorrentEngine(
         private const val MAX_IN_PROGRESS_BYTES = 32 * 1024 * 1024
         private const val WINDOW_BYTES = 48 * 1024 * 1024
         private const val BUFFER_THROTTLE_MIN_BYTES = 16 * 1024 * 1024
-        private const val HEALTHY_PEER_TARGET = 8
+        private const val HEALTHY_PEER_TARGET = 10
+        private const val MAX_CONCURRENT_DIALS = 24
+        private const val MAX_PENDING_PEERS = 500
+        private const val CHOKED_EVICT_AGE_MS = 12_000L
+        private const val URGENT_BLOCK_RETRY_MS = 1_800L
+        private const val NORMAL_BLOCK_RETRY_MS = 3_500L
         private val rng = SecureRandom()
         fun generatePeerId(): ByteArray {
             val prefix = "-SA0100-".toByteArray(Charsets.US_ASCII)

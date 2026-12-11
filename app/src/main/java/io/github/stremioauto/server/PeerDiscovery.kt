@@ -41,10 +41,16 @@ class PeerDiscovery(
     private val onPeerFound: (PeerAddress) -> Unit,
     private val shouldContinueDiscovery: () -> Boolean = { true },
 ) {
+    private val trackerHttp: OkHttpClient = http.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .build()
+
     private val sources = ConcurrentHashMap<String, SourceStat>()
     private val seenGlobal = ConcurrentHashMap.newKeySet<PeerAddress>()
     private val peerBackoffMs = ConcurrentHashMap<PeerAddress, Pair<Long, Long>>()
-    private val scheduler = Executors.newScheduledThreadPool(2) { r ->
+    private val scheduler = Executors.newScheduledThreadPool(8) { r ->
         Thread(r, "bt-discovery").apply { isDaemon = true }
     }
     private val running = AtomicBoolean(false)
@@ -63,6 +69,11 @@ class PeerDiscovery(
 
     fun markPeerSucceeded(addr: PeerAddress) {
         peerBackoffMs.remove(addr)
+    }
+
+    fun isPeerBackedOff(addr: PeerAddress): Boolean {
+        val b = peerBackoffMs[addr] ?: return false
+        return System.currentTimeMillis() < b.first
     }
 
     fun addSources(rawSources: List<String>) {
@@ -173,8 +184,9 @@ class PeerDiscovery(
                     emitPeers(peers, stat)
                 }
                 source.startsWith("dht:") -> {
-                    val peers = queryDhtBootstrap()
-                    emitPeers(peers, stat)
+                    queryDhtBootstrap { wavePeers ->
+                        emitPeers(wavePeers, stat)
+                    }
                 }
             }
         }
@@ -193,7 +205,7 @@ class PeerDiscovery(
             if (!event.isNullOrBlank()) append("&event=").append(event)
         }
         val req = Request.Builder().url(fullUrl).get().build()
-        http.newCall(req).execute().use { resp ->
+        trackerHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.bytes() ?: return emptyList()
             val dict = Bencode.decode(body) as? BValue.BDict ?: return emptyList()
@@ -209,7 +221,7 @@ class PeerDiscovery(
         val rng = Random()
 
         DatagramSocket().use { sock ->
-            sock.soTimeout = 4000
+            sock.soTimeout = 3000
             // 1. Connect request (BEP-15)
             val tx1 = rng.nextInt()
             val connectBuf = ByteBuffer.allocate(16)
@@ -262,19 +274,62 @@ class PeerDiscovery(
         }
     }
 
-    /** Lightweight BEP-5 DHT get_peers across well-known bootstrap routers (2 hops max). */
-    private fun queryDhtBootstrap(): List<PeerAddress> {
-        val found = linkedSetOf<PeerAddress>()
+    private data class DhtNode(
+        val id: ByteArray,
+        val addr: InetAddress,
+        val port: Int,
+    ) {
+        val key: String get() = "${addr.hostAddress}:$port"
+    }
+
+    /** Iterative BEP-5 Kademlia DHT `get_peers` walk sorted by 160-bit XOR distance to [infoHashBytes]. */
+    private fun queryDhtBootstrap(onWavePeers: (List<PeerAddress>) -> Unit): List<PeerAddress> {
         val routers = listOf(
             "router.bittorrent.com" to 6881,
             "dht.transmissionbt.com" to 6881,
             "router.utorrent.com" to 6881,
+            "dht.aelitis.com" to 6881,
         )
+        val resolved = routers.mapNotNull { (host, port) ->
+            runCatching {
+                val ip = InetAddress.getAllByName(host).firstOrNull { it is Inet4Address } ?: return@runCatching null
+                ip to port
+            }.getOrNull()
+        }
+        return queryDhtIterative(
+            bootstrapAddresses = resolved,
+            maxWaves = DHT_MAX_WAVES,
+            maxDurationMs = DHT_MAX_DURATION_MS,
+            onWavePeers = onWavePeers,
+        )
+    }
+
+    /** Exposed for unit tests to verify multi-hop XOR-routed Kademlia convergence over loopback UDP. */
+    internal fun queryDhtNodesForTest(
+        bootstrapAddresses: List<Pair<InetAddress, Int>>,
+        maxWaves: Int = DHT_MAX_WAVES,
+        maxDurationMs: Long = 5_000L,
+        onWavePeers: (List<PeerAddress>) -> Unit = {},
+    ): List<PeerAddress> = queryDhtIterative(bootstrapAddresses, maxWaves, maxDurationMs, onWavePeers, checkRunning = false)
+
+    private fun queryDhtIterative(
+        bootstrapAddresses: List<Pair<InetAddress, Int>>,
+        maxWaves: Int,
+        maxDurationMs: Long,
+        onWavePeers: (List<PeerAddress>) -> Unit,
+        checkRunning: Boolean = true,
+    ): List<PeerAddress> {
+        if (bootstrapAddresses.isEmpty()) return emptyList()
+        fun isStillActive(): Boolean = !checkRunning || running.get()
+        val found = linkedSetOf<PeerAddress>()
         val nodeId = peerId.copyOf(20)
-        val nextNodes = mutableListOf<Pair<InetAddress, Int>>()
+        val deadline = System.currentTimeMillis() + maxDurationMs
+        val queriedKeys = HashSet<String>()
+        val candidates = HashMap<String, DhtNode>()
 
         DatagramSocket().use { sock ->
-            sock.soTimeout = 1500
+            sock.soTimeout = 350
+
             fun sendGetPeers(addr: InetAddress, port: Int, tx: String) {
                 val msg = Bencode.dictOf(
                     "t" to Bencode.bytes(tx),
@@ -289,45 +344,80 @@ class PeerDiscovery(
                 runCatching { sock.send(DatagramPacket(data, data.size, addr, port)) }
             }
 
-            fun collectReplies(maxReplies: Int) {
-                val buf = ByteArray(2048)
-                repeat(maxReplies) {
+            fun collectReplies(maxReplies: Int): List<PeerAddress> {
+                val waveNewPeers = ArrayList<PeerAddress>()
+                val buf = ByteArray(4096)
+                var received = 0
+                while (received < maxReplies && System.currentTimeMillis() < deadline && isStillActive()) {
                     val pkt = DatagramPacket(buf, buf.size)
                     try {
                         sock.receive(pkt)
+                        received++
                         runCatching {
                             val dict = Bencode.decode(buf.copyOf(pkt.length)) as? BValue.BDict ?: return@runCatching
                             val r = dict.getDict("r") ?: return@runCatching
                             r.getList("values")?.forEach { v ->
-                                (v as? BValue.BBytes)?.bytes?.let { found.addAll(parseCompactPeers(it)) }
+                                (v as? BValue.BBytes)?.bytes?.let { raw ->
+                                    for (p in parseCompactPeers(raw)) {
+                                        if (found.add(p)) waveNewPeers.add(p)
+                                    }
+                                }
                             }
                             r.getBytes("nodes")?.let { nodesBlob ->
                                 var i = 0
-                                while (i + 26 <= nodesBlob.size && nextNodes.size < 16) {
+                                while (i + 26 <= nodesBlob.size) {
+                                    val nid = nodesBlob.copyOfRange(i, i + 20)
                                     val ip = InetAddress.getByAddress(nodesBlob.copyOfRange(i + 20, i + 24))
                                     val p = ((nodesBlob[i + 24].toInt() and 0xFF) shl 8) or (nodesBlob[i + 25].toInt() and 0xFF)
-                                    if (p in 1..65535) nextNodes.add(ip to p)
+                                    if (p in 1..65535) {
+                                        val node = DhtNode(nid, ip, p)
+                                        if (node.key !in queriedKeys && node.key !in candidates) {
+                                            candidates[node.key] = node
+                                        }
+                                    }
                                     i += 26
                                 }
                             }
                         }
                     } catch (_: SocketTimeoutException) {
-                        return
+                        break
                     } catch (_: IOException) {
-                        return
+                        break
                     }
                 }
+                return waveNewPeers
             }
 
-            for ((idx, router) in routers.withIndex()) {
-                runCatching { sendGetPeers(InetAddress.getByName(router.first), router.second, "a$idx") }
+            // Wave 0: query bootstrap routers
+            for ((idx, router) in bootstrapAddresses.withIndex()) {
+                val key = "${router.first.hostAddress}:${router.second}"
+                queriedKeys.add(key)
+                sendGetPeers(router.first, router.second, "w0_$idx")
             }
-            collectReplies(6)
-            if (found.isEmpty()) {
-                for ((idx, node) in nextNodes.take(8).withIndex()) {
-                    sendGetPeers(node.first, node.second, "b$idx")
+            val w0Peers = collectReplies(maxOf(bootstrapAddresses.size * 2, 8))
+            if (w0Peers.isNotEmpty()) onWavePeers(w0Peers)
+
+            // Waves 1..maxWaves-1: iteratively query the ALPHA closest unqueried nodes by XOR distance
+            for (wave in 1 until maxWaves) {
+                if (!isStillActive() || System.currentTimeMillis() >= deadline || found.size >= DHT_TARGET_PEERS) break
+                val sorted = candidates.values
+                    .filter { it.key !in queriedKeys }
+                    .sortedWith { a, b -> compareXorDistance(a.id, b.id, infoHashBytes) }
+                if (sorted.isEmpty()) break
+
+                // Trim candidate table to closest 64 to bound memory
+                if (candidates.size > DHT_MAX_CANDIDATES) {
+                    val keepKeys = sorted.take(DHT_MAX_CANDIDATES).mapTo(HashSet()) { it.key }
+                    candidates.keys.retainAll(keepKeys)
                 }
-                collectReplies(8)
+
+                val batch = sorted.take(DHT_ALPHA)
+                for ((idx, node) in batch.withIndex()) {
+                    queriedKeys.add(node.key)
+                    sendGetPeers(node.addr, node.port, "w${wave}_$idx")
+                }
+                val wavePeers = collectReplies(batch.size * 2)
+                if (wavePeers.isNotEmpty()) onWavePeers(wavePeers)
             }
         }
         return found.toList()
@@ -336,6 +426,21 @@ class PeerDiscovery(
     companion object {
         private const val INITIAL_BACKOFF_MS = 30_000L
         private const val MAX_BACKOFF_MS = 300_000L
+        private const val DHT_MAX_WAVES = 6
+        private const val DHT_ALPHA = 8
+        private const val DHT_MAX_CANDIDATES = 64
+        private const val DHT_TARGET_PEERS = 30
+        private const val DHT_MAX_DURATION_MS = 6_000L
+
+        internal fun compareXorDistance(idA: ByteArray, idB: ByteArray, target: ByteArray): Int {
+            val len = minOf(idA.size, idB.size, target.size)
+            for (i in 0 until len) {
+                val da = (idA[i].toInt() xor target[i].toInt()) and 0xFF
+                val db = (idB[i].toInt() xor target[i].toInt()) and 0xFF
+                if (da != db) return da.compareTo(db)
+            }
+            return 0
+        }
 
         fun parseTrackerPeers(peersVal: BValue?): List<PeerAddress> = when (peersVal) {
             is BValue.BBytes -> parseCompactPeers(peersVal.bytes)
