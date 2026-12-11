@@ -46,27 +46,25 @@ class PhoneLoginE2E {
                 matched
             }
 
-            // 2. Correct credentials -> "Signed in as test@example.com" + Addon C listed
+            // 2. Correct credentials -> "Signed in as test@example.com"
             scenario.onActivity { act ->
                 val root = act.window.decorView
                 (E2E.findByTag(root, "settings:password") as EditText).setText(FakeStremio.TEST_PASSWORD)
                 (E2E.findByTag(root, "settings:login_btn") as Button).performClick()
             }
-            E2E.waitUntil(desc = "Signed in as test@example.com and Addon C visible", onMain = false) {
+            E2E.waitUntil(desc = "Signed in as test@example.com", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
                     val root = act.window.decorView
                     val signedTv = E2E.findByTag(root, "settings:signed_in_text") as? TextView
-                    val addonC = E2E.findByTag(root, "addon_row:fake.addon.c")
-                    ok = signedTv?.text?.toString()?.contains("Signed in as ${FakeStremio.TEST_EMAIL}") == true &&
-                        addonC != null
+                    ok = signedTv?.text?.toString()?.contains("Signed in as ${FakeStremio.TEST_EMAIL}") == true
                 }
                 ok
             }
             E2E.phoneShot("phone-settings-signed-in")
         }
 
-        // 3. Launch MainActivity -> the account's library shows in the Library tab
+        // 3. Launch MainActivity -> synced library item in Library tab AND synced Addon C in Addons tab
         ActivityScenario.launch(MainActivity::class.java).use { mainScenario ->
             mainScenario.onActivity { act -> E2E.findByTag(act.window.decorView, "nav:library")!!.performClick() }
             E2E.waitUntil(desc = "synced library item in the Library tab", onMain = false) {
@@ -76,6 +74,14 @@ class PhoneLoginE2E {
                     hasLib = grid != null && E2E.findByTag(grid, "poster:${FakeStremio.SERIES_ID}") != null
                 }
                 hasLib
+            }
+            mainScenario.onActivity { act -> E2E.findByTag(act.window.decorView, "nav:addons")!!.performClick() }
+            E2E.waitUntil(desc = "synced account Addon C visible in Addons tab", onMain = false) {
+                var hasAddonC = false
+                mainScenario.onActivity { act ->
+                    hasAddonC = E2E.findByTag(act.window.decorView, "addons:card:fake.addon.c") != null
+                }
+                hasAddonC
             }
             assertTrue(AppGraph.get(E2E.targetCtx).account.isSignedIn)
         }

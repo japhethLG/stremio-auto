@@ -23,6 +23,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.stremioauto.data.AddonClient
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.ui.BrowseTab
 import io.github.stremioauto.ui.DetailPage
@@ -66,6 +67,10 @@ class MainActivity : Activity() {
     private var signInBannerDismissed = false
     private var updateOffer: ReleaseInfo? = null
     private val navTabViews = mutableMapOf<BrowseTab, Pair<ImageView, TextView>>()
+
+    companion object {
+        private const val EXTRA_DEEP_LINK_HANDLED = "io.github.stremioauto.EXTRA_DEEP_LINK_HANDLED"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -191,6 +196,24 @@ class MainActivity : Activity() {
         )
         navigator = Navigator(this, navContainer, config, app)
         navigator.openTab(BrowseTab.HOME)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
+        updateChrome()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    internal fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        if (intent.getBooleanExtra(EXTRA_DEEP_LINK_HANDLED, false)) return
+        val raw = intent.dataString ?: return
+        val manifestUrl = AddonClient.parseInstallDeepLink(raw) ?: return
+        intent.putExtra(EXTRA_DEEP_LINK_HANDLED, true)
+        navigator.openAddonsWithInstall(manifestUrl)
         updateChrome()
     }
 
@@ -258,6 +281,13 @@ class MainActivity : Activity() {
         if (q.isEmpty()) return
         searchInput.clearFocus()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(searchInput.windowToken, 0)
+        val addonUrl = AddonClient.parseSearchBarAddonUrl(q)
+        if (addonUrl != null) {
+            searchInput.setText("")
+            navigator.openAddonsWithInstall(addonUrl)
+            updateChrome()
+            return
+        }
         navigator.openSearch(q)
     }
 

@@ -76,6 +76,12 @@ data class AddonDescriptor(
 }
 
 @Serializable
+data class ManifestBehaviorHints(
+    val configurable: Boolean = false,
+    val configurationRequired: Boolean = false,
+)
+
+@Serializable
 data class Manifest(
     val id: String,
     val version: String = "",
@@ -86,7 +92,11 @@ data class Manifest(
     val catalogs: List<CatalogDescriptor> = emptyList(),
     val idPrefixes: List<String>? = null,
     val logo: String? = null,
+    val behaviorHints: ManifestBehaviorHints? = null,
 ) {
+    val isConfigurable: Boolean get() = behaviorHints?.configurable == true
+    val isConfigurationRequired: Boolean get() = behaviorHints?.configurationRequired == true
+
     fun parsedResources(): List<ResourceDescriptor> {
         val manifestTypes = types.filter { it.isNotBlank() }.ifEmpty { null }
         val manifestPrefixes = idPrefixes?.filter { it.isNotBlank() }?.ifEmpty { null }
@@ -128,6 +138,12 @@ data class Manifest(
             } else {
                 null
             }
+            val hints = (obj["behaviorHints"] as? JsonObject)?.let { bh ->
+                ManifestBehaviorHints(
+                    configurable = bh["configurable"].asCleanBoolean(false),
+                    configurationRequired = bh["configurationRequired"].asCleanBoolean(false),
+                )
+            }
             return Manifest(
                 logo = obj["logo"].asCleanString()?.takeIf { it.startsWith("http") },
                 id = id,
@@ -138,6 +154,7 @@ data class Manifest(
                 types = types,
                 catalogs = catalogs,
                 idPrefixes = idPrefixes,
+                behaviorHints = hints,
             )
         }
     }

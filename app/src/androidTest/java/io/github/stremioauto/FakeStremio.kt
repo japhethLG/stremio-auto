@@ -154,6 +154,7 @@ class FakeStremio : Closeable {
             "/b/manifest.json" -> return jsonResponse(200, manifestB())
             "/c/manifest.json" -> return jsonResponse(200, manifestC())
             "/d/manifest.json" -> return jsonResponse(200, manifestD())
+            "/d-reconfigured/manifest.json" -> return jsonResponse(200, manifestD(version = "1.2.4", description = "Reconfigured custom addon"))
             "/server/settings" -> return jsonResponse(200, buildJsonObject {
                 putJsonObject("values") {}
             })
@@ -419,16 +420,23 @@ class FakeStremio : Closeable {
         }
     }
 
-    private fun manifestD(): JsonObject = buildJsonObject {
+    private fun manifestD(
+        version: String = "1.2.3",
+        description: String = "Fake custom user-added addon",
+    ): JsonObject = buildJsonObject {
         put("id", "fake.addon.d")
         put("name", "Addon D")
-        put("version", "1.2.3")
-        put("description", "Fake custom user-added addon")
+        put("version", version)
+        put("description", description)
         putJsonArray("types") {
             add("movie")
         }
         putJsonArray("resources") {
             add("catalog")
+        }
+        putJsonObject("behaviorHints") {
+            put("configurable", true)
+            put("configurationRequired", false)
         }
         putJsonArray("catalogs") {
             addJsonObject {

@@ -165,13 +165,36 @@ class StremioApi(
     }
 
     companion object {
+        internal fun defaultSchemeForHost(hostAndPath: String): String {
+            val hostPort = hostAndPath.substringBefore('/').substringBefore('?').substringBefore('#')
+            val host = hostPort.substringBefore(':').lowercase()
+            return if (
+                host == "localhost" ||
+                host == "127.0.0.1" ||
+                host == "::1" ||
+                host.startsWith("10.") ||
+                host.startsWith("192.168.") ||
+                Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host)
+            ) {
+                "http://"
+            } else {
+                "https://"
+            }
+        }
+
         fun normalizeManifestUrl(raw: String): String {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) throw ApiException("Addon URL is empty")
             val withScheme = when {
-                trimmed.startsWith("stremio://", ignoreCase = true) -> "https://" + trimmed.substring("stremio://".length)
+                trimmed.startsWith("stremio://", ignoreCase = true) -> {
+                    val rest = trimmed.substring("stremio://".length).trimStart('/')
+                    when {
+                        rest.startsWith("http://", ignoreCase = true) || rest.startsWith("https://", ignoreCase = true) -> rest
+                        else -> defaultSchemeForHost(rest) + rest
+                    }
+                }
                 trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-                else -> "https://$trimmed"
+                else -> defaultSchemeForHost(trimmed) + trimmed
             }
             val withoutFrag = withScheme.substringBefore('#')
             val qIdx = withoutFrag.indexOf('?')

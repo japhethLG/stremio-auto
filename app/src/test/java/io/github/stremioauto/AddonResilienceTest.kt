@@ -298,4 +298,114 @@ class AddonResilienceTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun parsesConfigurableHintsConfigureUrlsDeepLinksAndReplacesSameAddonId() = runBlocking {
+        // 1. behaviorHints parsing
+        val configurableJson = """
+            {
+              "id": "com.stremio.torrentio.addon",
+              "version": "0.0.14",
+              "name": "Torrentio",
+              "resources": ["stream"],
+              "types": ["movie", "series"],
+              "behaviorHints": {"configurable": true, "configurationRequired": false}
+            }
+        """.trimIndent()
+        val manifest = io.github.stremioauto.data.Manifest.fromJsonObject(
+            stremioJson.parseToJsonElement(configurableJson).jsonObject,
+        )!!
+        assertTrue(manifest.isConfigurable)
+        assertFalse(manifest.isConfigurationRequired)
+
+        // 2. configureUrl preserves Torrentio configuration path & query string
+        assertEquals(
+            "https://torrentio.strem.fun/providers=yts|sort=seeders/configure",
+            AddonClient.configureUrl("https://torrentio.strem.fun/providers=yts|sort=seeders/manifest.json"),
+        )
+        assertEquals(
+            "https://addon.example.com/configure?token=xyz",
+            AddonClient.configureUrl("stremio://addon.example.com/manifest.json?token=xyz"),
+        )
+        assertEquals(
+            "http://127.0.0.1:8080/d/configure",
+            AddonClient.configureUrl("stremio://127.0.0.1:8080/d/manifest.json"),
+        )
+
+        // 3. parseInstallDeepLink handles all stremio:// install & reconfigure variants and ignores non-addon routes
+        assertEquals(
+            "https://torrentio.strem.fun/providers=yts/manifest.json",
+            AddonClient.parseInstallDeepLink("stremio://torrentio.strem.fun/providers=yts/manifest.json"),
+        )
+        assertEquals(
+            "https://torrentio.strem.fun/providers=yts/manifest.json",
+            AddonClient.parseInstallDeepLink("stremio://torrentio.strem.fun/providers=yts/configure"),
+        )
+        assertEquals(
+            "http://127.0.0.1:45678/d/manifest.json",
+            AddonClient.parseInstallDeepLink("stremio://127.0.0.1:45678/d/manifest.json"),
+        )
+        assertEquals(
+            "https://torrentio.strem.fun/manifest.json",
+            AddonClient.parseInstallDeepLink("stremio:///addon-install/https%3A%2F%2Ftorrentio.strem.fun%2Fmanifest.json"),
+        )
+        assertEquals(
+            "https://torrentio.strem.fun/manifest.json",
+            AddonClient.parseInstallDeepLink("https://web.stremio.com/#/addons?addon=https%3A%2F%2Ftorrentio.strem.fun%2Fmanifest.json"),
+        )
+        assertEquals(null, AddonClient.parseInstallDeepLink("stremio:///search?search=Matrix"))
+        assertEquals(null, AddonClient.parseInstallDeepLink("stremio:///detail/movie/tt0133093"))
+        assertEquals(null, AddonClient.parseInstallDeepLink("https://example.com/page"))
+
+        // 4. parseSearchBarAddonUrl distinguishes pasted addon URLs from regular search queries
+        assertEquals(
+            "https://torrentio.strem.fun/manifest.json",
+            AddonClient.parseSearchBarAddonUrl("https://torrentio.strem.fun/configure"),
+        )
+        assertEquals(
+            "https://torrentio.strem.fun/manifest.json",
+            AddonClient.parseSearchBarAddonUrl("stremio://torrentio.strem.fun/manifest.json"),
+        )
+        assertEquals(null, AddonClient.parseSearchBarAddonUrl("The Matrix"))
+
+        // 5. Reconfiguring an already-installed (account-synced) addon replaces its old URL instead of duplicating
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val base = server.url("").toString().trimEnd('/')
+                return when (request.path) {
+                    "/api/addonCollectionGet" -> MockResponse().setBody(
+                        """{"result":{"addons":[{"transportUrl":"$base/old/manifest.json","manifest":{"id":"com.test.tor","version":"1.0.0","name":"Tor","resources":["stream"],"types":["movie"],"behaviorHints":{"configurable":true}}}]}}""",
+                    )
+                    "/old/manifest.json" -> MockResponse().setBody(
+                        """{"id":"com.test.tor","version":"1.0.0","name":"Tor","resources":["stream"],"types":["movie"],"behaviorHints":{"configurable":true}}""",
+                    )
+                    "/newcfg/manifest.json" -> MockResponse().setBody(
+                        """{"id":"com.test.tor","version":"1.1.0","name":"Tor","resources":["stream"],"types":["movie"],"behaviorHints":{"configurable":true}}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val http = AppGraph.createApiHttpClient(connectTimeoutSec = 5L, readTimeoutSec = 5L)
+            val prefs = FakeSharedPreferences()
+            val base = server.url("").toString().trimEnd('/')
+            val settings = Settings(prefs).apply { apiBase = base }
+            val repo = Repository(http, StremioApi(http) { settings.apiBase }, settings, Account(prefs), ProgressStore(InMemoryProgressStorage()))
+
+            val before = repo.addons(forceRefresh = true)
+            assertEquals(1, before.size)
+            assertEquals("$base/old/manifest.json", before[0].transportUrl)
+
+            repo.addAddonByUrl("$base/newcfg/manifest.json")
+            val after = repo.addons(forceRefresh = true)
+            assertEquals("Reconfigured addon should replace previous URL with same id", 1, after.size)
+            assertEquals("$base/newcfg/manifest.json", after[0].transportUrl)
+            assertEquals("1.1.0", after[0].manifest.version)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

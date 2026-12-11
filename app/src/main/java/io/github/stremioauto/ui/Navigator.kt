@@ -120,6 +120,11 @@ class Navigator(
         BrowseTab.ADDONS -> "addons"
     }
 
+    fun openAddonsWithInstall(manifestUrl: String) {
+        openTab(BrowseTab.ADDONS)
+        (current as? AddonsPage)?.promptInstallFromUrl(manifestUrl)
+    }
+
     fun openSearch(query: String) {
         val cur = current
         if (cur is SearchResultsPage) {

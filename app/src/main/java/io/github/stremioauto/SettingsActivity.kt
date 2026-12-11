@@ -43,8 +43,6 @@ class SettingsActivity : Activity() {
     private lateinit var app: AppGraph.Container
 
     private lateinit var accountSection: LinearLayout
-    private lateinit var addonsListContainer: LinearLayout
-    private lateinit var addonStatusTv: TextView
     private lateinit var serverStatusTv: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,68 +97,7 @@ class SettingsActivity : Activity() {
         body.addView(accountSection)
         renderAccountSection()
 
-        // 2. Addons section
-        body.addView(sectionTitle("Addons", R.drawable.ic_extension))
-        val addonsCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = null
-            setPadding(dp(14), dp(12), dp(14), dp(14))
-        }
-        addonsListContainer = LinearLayout(this).apply {
-            tag = "settings:addons_list"
-            orientation = LinearLayout.VERTICAL
-        }
-        addonsCard.addView(addonsListContainer)
-
-        val addonUrlInput = styledInput("https://.../manifest.json", "settings:addon_url")
-        addonStatusTv = TextView(this).apply {
-            tag = "settings:addon_error"
-            setTextColor(UiColors.ERROR)
-            textSize = 12.5f
-            setPadding(0, dp(6), 0, 0)
-            visibility = View.GONE
-        }
-        val addAddonRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, 0)
-            addView(addonUrlInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(primaryButton("Add", "settings:addon_add_btn") {
-                val url = addonUrlInput.text.toString().trim()
-                addonStatusTv.visibility = View.GONE
-                scope.launch {
-                    try {
-                        val added = app.repository.addAddonByUrl(url)
-                        addonUrlInput.setText("")
-                        addonStatusTv.setTextColor(UiColors.BADGE_GREEN_TEXT)
-                        addonStatusTv.text = "Added ${added.manifest.name}"
-                        addonStatusTv.visibility = View.VISIBLE
-                        renderAddonsList()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        addonStatusTv.setTextColor(UiColors.ERROR)
-                        addonStatusTv.text = t.message ?: "Failed to add addon"
-                        addonStatusTv.visibility = View.VISIBLE
-                    }
-                }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(8)
-            })
-        }
-        addonsCard.addView(addAddonRow)
-        addonsCard.addView(addonStatusTv)
-        addonsCard.addView(secondaryButton("Reset to account / defaults", "settings:addon_reset_btn") {
-            app.repository.resetAddons()
-            addonStatusTv.visibility = View.GONE
-            renderAddonsList()
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(10)
-        })
-        body.addView(addonsCard)
-        renderAddonsList()
-
-        // 3. Streaming server
+        // 2. Streaming server
         body.addView(sectionTitle("Streaming server", R.drawable.ic_layers))
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -474,7 +411,6 @@ class SettingsActivity : Activity() {
                     scope.launch {
                         app.repository.logout()
                         renderAccountSection()
-                        renderAddonsList()
                     }
                 },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
@@ -509,7 +445,6 @@ class SettingsActivity : Activity() {
                         try {
                             app.repository.login(email, pass)
                             renderAccountSection()
-                            renderAddonsList()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (t: Throwable) {
@@ -521,71 +456,6 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
             )
             accountSection.addView(errTv)
-        }
-    }
-
-    private fun renderAddonsList() {
-        addonsListContainer.removeAllViews()
-        addonsListContainer.addView(TextView(this).apply {
-            text = "Loading addons…"
-            setTextColor(UiColors.TEXT_SECONDARY)
-            textSize = 13f
-        })
-        scope.launch {
-            val addons = try {
-                app.repository.addons(forceRefresh = true)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                app.settings.customAddons()
-            }
-            addonsListContainer.removeAllViews()
-            if (addons.isEmpty()) {
-                addonsListContainer.addView(TextView(this@SettingsActivity).apply {
-                    text = "No addons loaded"
-                    setTextColor(UiColors.TEXT_SECONDARY)
-                    textSize = 13f
-                })
-                return@launch
-            }
-            addons.forEachIndexed { idx, a ->
-                if (idx > 0) addonsListContainer.addView(cardDivider())
-                val row = LinearLayout(this@SettingsActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(6), 0, dp(6))
-                    addView(TextView(this@SettingsActivity).apply {
-                        tag = "addon_row:${a.manifest.id}"
-                        text = "${a.manifest.name} v${a.manifest.version}"
-                        setTextColor(UiColors.TEXT_PRIMARY)
-                        textSize = 13.5f
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(Button(this@SettingsActivity).apply {
-                        tag = "addon_remove:${a.manifest.id}"
-                        text = "Remove"
-                        contentDescription = "Remove ${a.manifest.name}"
-                        setTextColor(UiColors.ERROR)
-                        isAllCaps = false
-                        minimumHeight = dp(30)
-                        minHeight = dp(30)
-                        minimumWidth = 0
-                        minWidth = 0
-                        background = pressableBg(roundedBg(0x1FFF6B6B, 8, this@SettingsActivity), 8, this@SettingsActivity)
-                        textSize = 12f
-                        weight(700)
-                        setPadding(dp(10), dp(3), dp(10), dp(3))
-                        setOnClickListener {
-                            app.repository.removeAddon(a.transportUrl)
-                            renderAddonsList()
-                        }
-                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
-                        marginStart = dp(8)
-                    })
-                }
-                addonsListContainer.addView(row)
-            }
         }
     }
 

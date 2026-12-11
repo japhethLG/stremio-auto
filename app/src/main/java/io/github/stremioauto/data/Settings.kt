@@ -150,9 +150,20 @@ class Settings(private val prefs: SharedPreferences) {
         arr.mapNotNull { (it as? JsonObject)?.let(AddonDescriptor::fromJsonObject) }
     }.getOrDefault(emptyList())
 
-    fun addCustomAddon(addon: AddonDescriptor) {
-        val updated = customAddons().filterNot { it.transportUrl == addon.transportUrl } + addon
-        val removed = removedAddonUrls().toMutableSet().apply { remove(addon.transportUrl) }
+    fun addCustomAddon(
+        addon: AddonDescriptor,
+        replaceSameId: Boolean = true,
+        previousUrlsToHide: Set<String> = emptySet(),
+    ) {
+        val updated = customAddons().filterNot {
+            it.transportUrl == addon.transportUrl || (replaceSameId && it.manifest.id == addon.manifest.id)
+        } + addon
+        val removed = removedAddonUrls().toMutableSet().apply {
+            previousUrlsToHide.forEach { oldUrl ->
+                if (oldUrl != addon.transportUrl) add(oldUrl)
+            }
+            remove(addon.transportUrl)
+        }
         prefs.edit()
             .putString(KEY_CUSTOM_ADDONS, stremioJson.encodeToString(updated))
             .putStringSet(KEY_REMOVED_ADDONS, removed)

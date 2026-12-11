@@ -163,12 +163,26 @@ class Repository(
         if (key != null) api.logout(key)
     }
 
-    suspend fun addAddonByUrl(rawUrl: String): AddonDescriptor {
-        val descriptor = api.fetchManifest(rawUrl)
-        settings.addCustomAddon(descriptor)
+    suspend fun fetchAddonDescriptor(rawUrl: String): AddonDescriptor = api.fetchManifest(rawUrl)
+
+    suspend fun installAddon(descriptor: AddonDescriptor, replaceSameId: Boolean = true): AddonDescriptor {
+        val previousUrls = if (replaceSameId) {
+            val active = runCatching { addons(forceRefresh = false) }.getOrDefault(settings.customAddons())
+            active.filter { it.manifest.id == descriptor.manifest.id && it.transportUrl != descriptor.transportUrl }
+                .map { it.transportUrl }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        settings.addCustomAddon(descriptor, replaceSameId = replaceSameId, previousUrlsToHide = previousUrls)
         catalogCache.clear()
         metaCache.clear()
         return descriptor
+    }
+
+    suspend fun addAddonByUrl(rawUrl: String): AddonDescriptor {
+        val descriptor = api.fetchManifest(rawUrl)
+        return installAddon(descriptor, replaceSameId = true)
     }
 
     fun removeAddon(transportUrl: String) {
