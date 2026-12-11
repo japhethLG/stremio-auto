@@ -137,11 +137,11 @@ class Navigator(
     }
 
     fun openDetail(preview: MetaPreview) {
-        push(DetailPage(context, this, preview.type, preview.id, preview.name, preview.poster))
+        push(DetailPage(context, this, preview.type, preview.id, preview.name, preview.poster, preview.formattedRating()))
     }
 
-    fun openDetail(type: String, id: String, name: String, poster: String? = null) {
-        push(DetailPage(context, this, type, id, name, poster))
+    fun openDetail(type: String, id: String, name: String, poster: String? = null, imdbRating: String? = null) {
+        push(DetailPage(context, this, type, id, name, poster, imdbRating))
     }
 
     fun openStreams(meta: MetaDetail, video: Video? = null) {

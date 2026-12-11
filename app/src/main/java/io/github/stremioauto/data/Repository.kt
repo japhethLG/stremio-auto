@@ -212,13 +212,14 @@ class Repository(
     }
 
     /**
-     * Loads a catalog page supporting Year, Genre, Year + Genre, and per-year ("New") catalogs,
-     * auto-advancing raw server pages when client-side intersection filtering narrows results.
+     * Loads a catalog page supporting Year, Genre, Rating, Year + Genre + Rating, and per-year
+     * ("New") catalogs, auto-advancing raw server pages when client-side filtering narrows results.
      */
     suspend fun filteredCatalogPage(
         catalog: CatalogRef,
         genre: String? = null,
         year: String? = null,
+        minRating: Double? = null,
         rawSkip: Int = 0,
         targetCount: Int = 18,
         maxFetches: Int = 5,
@@ -226,6 +227,8 @@ class Repository(
         val cleanGenre = genre?.trim()?.takeIf { it.isNotEmpty() && !it.equals("All", ignoreCase = true) }
         val cleanYear = year?.trim()?.takeIf { it.isNotEmpty() && !it.equals("All", ignoreCase = true) }
         val yearInt = cleanYear?.toIntOrNull()
+        val cleanMinRating = minRating?.takeIf { it > 0.0 }
+        fun MetaPreview.matchesRating(): Boolean = cleanMinRating == null || matchesMinRating(cleanMinRating)
 
         suspend fun collectFiltered(
             source: CatalogRef,
@@ -261,7 +264,7 @@ class Repository(
         // Case 1: Dedicated per-year catalog (e.g., Cinemeta "New by Year")
         if (catalog.catalog.isYearCatalog()) {
             val effectiveYear = cleanYear ?: catalog.catalog.yearOptions().firstOrNull()
-            if (cleanGenre == null) {
+            if (cleanGenre == null && cleanMinRating == null) {
                 val raw = catalogPage(catalog, skip = rawSkip, genre = effectiveYear)
                 return CatalogPageResult(
                     items = raw,
@@ -269,26 +272,31 @@ class Repository(
                     hasMore = raw.isNotEmpty(),
                 )
             }
-            return collectFiltered(catalog, serverGenre = effectiveYear) { it.matchesGenre(cleanGenre) }
+            return collectFiltered(catalog, serverGenre = effectiveYear) {
+                (cleanGenre == null || it.matchesGenre(cleanGenre)) && it.matchesRating()
+            }
         }
 
-        // Case 2a: Standard catalog with no Year filter (fast path)
+        // Case 2a: Standard catalog with no Year filter
         if (cleanYear == null) {
-            val raw = catalogPage(catalog, skip = rawSkip, genre = cleanGenre)
-            return CatalogPageResult(
-                items = raw,
-                nextRawSkip = rawSkip + raw.size,
-                hasMore = raw.isNotEmpty(),
-            )
+            if (cleanMinRating == null) {
+                val raw = catalogPage(catalog, skip = rawSkip, genre = cleanGenre)
+                return CatalogPageResult(
+                    items = raw,
+                    nextRawSkip = rawSkip + raw.size,
+                    hasMore = raw.isNotEmpty(),
+                )
+            }
+            return collectFiltered(catalog, serverGenre = cleanGenre) { it.matchesRating() }
         }
 
-        // Case 2b: Standard catalog with Year (or Year + Genre) filter
+        // Case 2b: Standard catalog with Year (and optional Genre / Rating) filter
         val siblingYear = runCatching {
             AddonClient.sameAddonYearCatalog(addons(), catalog.addon.manifest.id, catalog.catalog.type)
         }.getOrNull()
         val sortByRating = catalog.catalog.id.equals("imdbRating", ignoreCase = true)
         if (siblingYear != null && (siblingYear.catalog.yearOptions().isEmpty() || cleanYear in siblingYear.catalog.yearOptions())) {
-            val result = if (cleanGenre == null) {
+            val result = if (cleanGenre == null && cleanMinRating == null) {
                 val raw = catalogPage(siblingYear, skip = rawSkip, genre = cleanYear)
                 CatalogPageResult(
                     items = raw,
@@ -296,20 +304,26 @@ class Repository(
                     hasMore = raw.isNotEmpty(),
                 )
             } else {
-                collectFiltered(siblingYear, serverGenre = cleanYear) { it.matchesGenre(cleanGenre) }
+                collectFiltered(siblingYear, serverGenre = cleanYear) {
+                    (cleanGenre == null || it.matchesGenre(cleanGenre)) && it.matchesRating()
+                }
             }
             return if (sortByRating) {
-                result.copy(items = result.items.sortedByDescending { it.imdbRating?.toDoubleOrNull() ?: -1.0 })
+                result.copy(items = result.items.sortedByDescending { it.parsedRating() ?: -1.0 })
             } else {
                 result
             }
         }
 
-        // Fallback for custom addons without a dedicated per-year catalog: filter client-side by release year
+        // Fallback for custom addons without a dedicated per-year catalog: filter client-side by release year and rating
         return collectFiltered(catalog, serverGenre = cleanGenre) { m ->
-            yearInt == null || m.matchesYear(yearInt)
+            (yearInt == null || m.matchesYear(yearInt)) && m.matchesRating()
         }
     }
+
+    fun cachedRating(metaId: String): String? =
+        metaCache.values.firstOrNull { it.id == metaId }?.formattedRating()
+            ?: catalogCache.values.asSequence().flatten().firstOrNull { it.id == metaId }?.formattedRating()
 
     suspend fun search(query: String): List<SearchGroup> = coroutineScope {
         val q = query.trim()

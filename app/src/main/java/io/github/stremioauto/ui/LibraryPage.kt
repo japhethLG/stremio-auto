@@ -57,7 +57,7 @@ class LibraryPage(
 
     private val gridManager = GridLayoutManager(ctx, 3)
     private val adapter = PosterGridAdapter(ctx, config, navigator.app.imageLoader, { repo.progress.isVideoWatched(it) }) { item ->
-        navigator.openDetail(item.type, item.id, item.name, item.poster)
+        navigator.openDetail(item.type, item.id, item.name, item.poster, item.imdbRating)
     }
     private val grid = RecyclerView(ctx).apply {
         tag = "library:grid"
@@ -139,7 +139,13 @@ class LibraryPage(
         }
         adapter.items.clear()
         adapter.items.addAll(sorted.map { lib ->
-            BoardCardItem(id = lib.id, type = lib.type, name = lib.name.ifBlank { lib.id }, poster = lib.poster)
+            BoardCardItem(
+                id = lib.id,
+                type = lib.type,
+                name = lib.name.ifBlank { lib.id },
+                poster = lib.poster,
+                imdbRating = repo.cachedRating(lib.id),
+            )
         })
         adapter.notifyDataSetChanged()
         if (sorted.isEmpty()) {

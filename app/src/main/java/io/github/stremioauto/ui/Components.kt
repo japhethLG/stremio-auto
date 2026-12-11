@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.ImageLoader
 import io.github.stremioauto.R
 import io.github.stremioauto.data.ContinueWatchingEntry
+import io.github.stremioauto.data.formatRatingValue
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -124,6 +125,29 @@ class PosterCell(ctx: Context, private val config: UiConfig) {
         clipToOutline = true
     }
     val image = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    private val ratingText = TextView(ctx).apply {
+        setTextColor(Color.WHITE)
+        textSize = 11f * config.textScale
+        weight(800)
+        includeFontPadding = false
+        setSingleLine(true)
+    }
+    private val ratingBadge = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBg(0xCC0C0B11.toInt(), 8, ctx, strokeColor = 0x55F5C518, strokeDp = 1)
+        setPadding(ctx.dp(5), ctx.dp(2), ctx.dp(6), ctx.dp(2))
+        val starDp = if (config.isCar) 13 else 11
+        addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_star)
+            setColorFilter(UiColors.IMDB_YELLOW)
+        }, LinearLayout.LayoutParams(ctx.dp(starDp), ctx.dp(starDp)))
+        addView(ratingText, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { marginStart = ctx.dp(3) })
+        visibility = View.GONE
+    }
     private val watched = ImageView(ctx).apply {
         setImageResource(R.drawable.ic_check)
         setColorFilter(Color.WHITE)
@@ -173,6 +197,13 @@ class PosterCell(ctx: Context, private val config: UiConfig) {
 
     init {
         frame.addView(image, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        frame.addView(ratingBadge, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.START,
+        ).apply {
+            setMargins(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
+        })
         frame.addView(watched, FrameLayout.LayoutParams(ctx.dp(22), ctx.dp(22), Gravity.TOP or Gravity.END).apply {
             setMargins(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
         })
@@ -195,6 +226,17 @@ class PosterCell(ctx: Context, private val config: UiConfig) {
         root.tag = "poster:${item.id}"
         root.contentDescription = "poster:${item.id} ${item.name}"
         loadPoster(image, item.poster, imageLoader)
+        val rating = formatRatingValue(item.imdbRating)
+        if (rating != null) {
+            ratingText.text = rating
+            ratingBadge.tag = "poster_rating:${item.id}"
+            ratingBadge.contentDescription = "IMDb $rating"
+            ratingBadge.visibility = View.VISIBLE
+        } else {
+            ratingBadge.tag = null
+            ratingBadge.contentDescription = null
+            ratingBadge.visibility = View.GONE
+        }
         watched.visibility = if (isWatched && onDismiss == null) View.VISIBLE else View.GONE
         if (onDismiss != null) {
             dismiss.visibility = View.VISIBLE

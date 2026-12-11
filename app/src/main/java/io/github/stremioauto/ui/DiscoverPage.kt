@@ -87,6 +87,7 @@ class DiscoverPage(
     private var selectedKey: String? = initialCatalogKey
     private var selectedGenre: String = ALL
     private var selectedYear: String = ALL
+    private var selectedRating: String = ALL
     private var nextRawSkip = 0
     private var hasMore = false
     private var loadingPage = false
@@ -106,7 +107,11 @@ class DiscoverPage(
         selectedYear = opt.value
         reloadGrid()
     }
-    private val dropdowns = listOf(typeDropdown, catalogDropdown, genreDropdown, yearDropdown)
+    private val ratingDropdown = Dropdown(ctx, config, host, "rating") { opt ->
+        selectedRating = opt.value
+        reloadGrid()
+    }
+    private val dropdowns = listOf(typeDropdown, catalogDropdown, genreDropdown, yearDropdown, ratingDropdown)
 
     private val barRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -119,6 +124,8 @@ class DiscoverPage(
     private val bar = HorizontalScrollView(ctx).apply {
         tag = "discover:filters"
         isHorizontalScrollBarEnabled = false
+        isHorizontalFadingEdgeEnabled = true
+        setFadingEdgeLength(ctx.dp(24))
         clipToPadding = false
         setPadding(ctx.dp(10), ctx.dp(if (config.isCar) 10 else 4), ctx.dp(10), ctx.dp(if (config.isCar) 8 else 10))
         addView(barRow)
@@ -127,7 +134,7 @@ class DiscoverPage(
 
     private val gridManager = GridLayoutManager(ctx, 3)
     private val adapter = PosterGridAdapter(ctx, config, navigator.app.imageLoader, { repo.progress.isVideoWatched(it) }) { item ->
-        navigator.openDetail(item.type, item.id, item.name, item.poster)
+        navigator.openDetail(item.type, item.id, item.name, item.poster, item.imdbRating)
     }
     private val grid = RecyclerView(ctx).apply {
         tag = "discover:grid"
@@ -225,6 +232,7 @@ class DiscoverPage(
         selectedKey = ref.key
         selectedGenre = ALL
         selectedYear = ALL
+        selectedRating = ALL
 
         val types = catalogs.map { it.catalog.type }.distinct()
         typeDropdown.setOptions(types.map { DropdownOption(it, typeLabel(it), "type:$it") }, selectedType)
@@ -266,6 +274,9 @@ class DiscoverPage(
         selectedYear = yearOpts.firstOrNull()?.value ?: ALL
         yearDropdown.button.visibility = View.VISIBLE
         yearDropdown.setOptions(yearOpts, selectedYear)
+
+        ratingDropdown.button.visibility = View.VISIBLE
+        ratingDropdown.setOptions(RATING_OPTIONS, ALL)
         sizeDropdowns()
         reloadGrid()
     }
@@ -282,7 +293,8 @@ class DiscoverPage(
         val visible = dropdowns.filter { it.button.visibility == View.VISIBLE }
         if (visible.isEmpty()) return
         val gap = ctx.dp(if (config.isCar) 10 else 12)
-        val fitCount = visible.size.coerceAtMost(if (config.isCar) 4 else 3)
+        val maxFit = if (config.isCar) (if (w >= ctx.dp(900)) 5 else 4) else 3
+        val fitCount = visible.size.coerceAtMost(maxFit)
         val each = ((w - gap * (fitCount - 1)) / fitCount).coerceAtLeast(ctx.dp(112))
         val capped = if (config.isCar) each.coerceAtMost(ctx.dp(230)) else each
         visible.forEach { d ->
@@ -305,9 +317,16 @@ class DiscoverPage(
         show(loading)
         val genre = selectedGenre.takeIf { it != ALL }
         val year = selectedYear.takeIf { it != ALL }
+        val minRating = selectedRating.takeIf { it != ALL }?.toDoubleOrNull()
         pageJob = scope.launch {
             try {
-                val res = repo.filteredCatalogPage(catalog = ref, genre = genre, year = year, rawSkip = 0)
+                val res = repo.filteredCatalogPage(
+                    catalog = ref,
+                    genre = genre,
+                    year = year,
+                    minRating = minRating,
+                    rawSkip = 0,
+                )
                 nextRawSkip = res.nextRawSkip
                 hasMore = res.hasMore
                 adapter.items.clear()
@@ -316,7 +335,7 @@ class DiscoverPage(
                 grid.scrollToPosition(0)
                 loadingPage = false
                 if (adapter.items.isEmpty()) {
-                    if (genre != null || (year != null && !ref.catalog.isYearCatalog())) {
+                    if (genre != null || minRating != null || (year != null && !ref.catalog.isYearCatalog())) {
                         showEmptyWithReset("Nothing found for these filters")
                     } else {
                         message.text = "Nothing in ${ref.label}"
@@ -343,9 +362,16 @@ class DiscoverPage(
         val rawSkip = nextRawSkip
         val genre = selectedGenre.takeIf { it != ALL }
         val year = selectedYear.takeIf { it != ALL }
+        val minRating = selectedRating.takeIf { it != ALL }?.toDoubleOrNull()
         pageJob = scope.launch {
             try {
-                val res = repo.filteredCatalogPage(catalog = ref, genre = genre, year = year, rawSkip = rawSkip)
+                val res = repo.filteredCatalogPage(
+                    catalog = ref,
+                    genre = genre,
+                    year = year,
+                    minRating = minRating,
+                    rawSkip = rawSkip,
+                )
                 nextRawSkip = res.nextRawSkip
                 val existing = adapter.items.map { it.id }.toHashSet()
                 val unique = res.items.filterNot { it.id in existing }.map { it.toCard() }
@@ -436,5 +462,15 @@ class DiscoverPage(
 
     companion object {
         private const val ALL = "All"
+
+        private val RATING_OPTIONS = listOf(
+            DropdownOption(ALL, "Any rating", "rating:All"),
+            DropdownOption("8.5", "★ 8.5+", "rating:8.5"),
+            DropdownOption("8.0", "★ 8.0+", "rating:8.0"),
+            DropdownOption("7.5", "★ 7.5+", "rating:7.5"),
+            DropdownOption("7.0", "★ 7.0+", "rating:7.0"),
+            DropdownOption("6.0", "★ 6.0+", "rating:6.0"),
+            DropdownOption("5.0", "★ 5.0+", "rating:5.0"),
+        )
     }
 }

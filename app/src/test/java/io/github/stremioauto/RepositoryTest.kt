@@ -19,6 +19,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -76,18 +77,30 @@ class RepositoryTest {
                         datastorePutBodies.add(request.body.readUtf8())
                         MockResponse().setBody("""{"result":{"success":true}}""")
                     }
+                    path == "/fast/catalog/movie/top.json" -> MockResponse().setBody(
+                        """{"metas":[
+                            {"id":"tt_top1","type":"movie","name":"Low Rated","imdbRating":"6.2","releaseInfo":"2026","genres":["Action"]},
+                            {"id":"tt_top2","type":"movie","name":"Unrated","imdbRating":"N/A","releaseInfo":"2026","genres":["Action"]}
+                        ]}""",
+                    )
+                    path == "/fast/catalog/movie/top/skip=2.json" -> MockResponse().setBody(
+                        """{"metas":[
+                            {"id":"tt_top3","type":"movie","name":"Top Rated","imdbRating":"8.6","releaseInfo":"2026","genres":["Sci-Fi"]}
+                        ]}""",
+                    )
+                    path == "/fast/catalog/movie/top/skip=3.json" -> MockResponse().setBody("""{"metas":[]}""")
                     path == "/fast/catalog/movie/top/genre=Sci-Fi.json" -> MockResponse().setBody(
                         """{"metas":[{"id":"tt_scifi","type":"movie","name":"Sci-Fi Hit","imdbRating":"8.9","releaseInfo":"2026","genres":["Sci-Fi"]}]}""",
                     )
                     path == "/fast/catalog/movie/year/genre=2025.json" -> MockResponse().setBody(
                         """{"metas":[
-                            {"id":"tt_2025_a","type":"movie","name":"Action 2025","releaseInfo":"2025","genres":["Action"]},
-                            {"id":"tt_2025_s1","type":"movie","name":"Sci-Fi 2025 #1","releaseInfo":"2025","genres":["Sci-Fi"]}
+                            {"id":"tt_2025_a","type":"movie","name":"Action 2025","imdbRating":"8.1","releaseInfo":"2025","genres":["Action"]},
+                            {"id":"tt_2025_s1","type":"movie","name":"Sci-Fi 2025 #1","imdbRating":"6.8","releaseInfo":"2025","genres":["Sci-Fi"]}
                         ]}""",
                     )
                     path == "/fast/catalog/movie/year/genre=2025&skip=2.json" -> MockResponse().setBody(
                         """{"metas":[
-                            {"id":"tt_2025_s2","type":"movie","name":"Sci-Fi 2025 #2","releaseInfo":"2025","genres":["Sci-Fi"]}
+                            {"id":"tt_2025_s2","type":"movie","name":"Sci-Fi 2025 #2","imdbRating":"8.7","releaseInfo":"2025","genres":["Sci-Fi"]}
                         ]}""",
                     )
                     path == "/fast/catalog/movie/year/genre=2025&skip=3.json" -> MockResponse().setBody("""{"metas":[]}""")
@@ -205,6 +218,42 @@ class RepositoryTest {
         val customYearGenre = repo.filteredCatalogPage(customCat, genre = "Sci-Fi", year = "2024", rawSkip = 0, targetCount = 5)
         assertEquals(listOf("tt_c2"), customYearGenre.items.map { it.id })
         assertFalse(customYearGenre.hasMore)
+    }
+
+    @Test
+    fun filteredCatalogPageFiltersByMinRatingAndCombinesWithGenreAndYear() = runBlocking {
+        val cats = AddonClient.boardCatalogs(repo.addons())
+        val topCat = cats.first { it.key == "fast:movie:top" }
+        val yearCat = cats.first { it.key == "fast:movie:year" }
+
+        // Rating alone auto-pages past low-rated / N/A items to gather 8.0+ matches
+        val topRated = repo.filteredCatalogPage(topCat, minRating = 8.0, rawSkip = 0, targetCount = 5)
+        assertEquals(listOf("tt_top3"), topRated.items.map { it.id })
+        assertFalse(topRated.hasMore)
+        assertEquals("8.6", repo.cachedRating("tt_top3"))
+        assertNull(repo.cachedRating("tt_top2"))
+
+        // Year + Genre + Rating filters out 6.8 Sci-Fi item and keeps 8.7 Sci-Fi item
+        val yearGenreRating = repo.filteredCatalogPage(
+            catalog = yearCat,
+            genre = "Sci-Fi",
+            year = "2025",
+            minRating = 8.0,
+            rawSkip = 0,
+            targetCount = 5,
+        )
+        assertEquals(listOf("tt_2025_s2"), yearGenreRating.items.map { it.id })
+
+        // Standard catalog with Year + Genre + Rating delegates cleanly to sibling year catalog
+        val topYearGenreRating = repo.filteredCatalogPage(
+            catalog = topCat,
+            genre = "Sci-Fi",
+            year = "2025",
+            minRating = 8.0,
+            rawSkip = 0,
+            targetCount = 5,
+        )
+        assertEquals(listOf("tt_2025_s2"), topYearGenreRating.items.map { it.id })
     }
 }
 

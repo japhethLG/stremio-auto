@@ -2,9 +2,11 @@ package io.github.stremioauto
 
 import android.widget.Button
 import android.widget.EditText
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -39,12 +41,26 @@ class UiFeaturesE2E {
     fun carDiscoverFiltersLibraryWatchedAndStreamsAddonFilter() {
         val h = CarHarness(800, 480, 160).also { harness = it }
 
-        // 1. Discover opens on Popular Movies; the genre dropdown's Sci-Fi drops odd-numbered tt1000001
+        // 1. Discover opens on Popular Movies; verify rating badge on card + rating filter (8.0+) + genre filter
         h.clickTag("rail:discover")
-        E2E.waitUntil(desc = "Discover grid with Fake Movie 1") {
+        E2E.waitUntil(desc = "Discover grid with Fake Movie 1 and rating badge") {
             E2E.findByTag(h.host.rootView, "page:discover")?.isShown == true &&
                 E2E.findByTag(h.host.rootView, "dropdown:genre") != null &&
-                E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
+                E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null &&
+                E2E.findByTag(h.host.rootView, "poster_rating:${FakeStremio.MOVIE_ID}") != null
+        }
+        // Scroll filter bar horizontally to bring Rating dropdown into view on 800x480, filter 8.0+, then reset
+        E2E.runOnMain { E2E.findByTag(h.host.rootView, "discover:filters")?.scrollBy(400, 0) }
+        pick(h, "rating", "rating:8.0")
+        E2E.waitUntil(desc = "8.0+ rating filter shows Fake Movie 1 (8.5) and 4 (8.2) and hides Fake Movie 2 (6.4)") {
+            E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null &&
+                E2E.findByTag(h.host.rootView, "poster:tt1000004") != null &&
+                E2E.findByTag(h.host.rootView, "poster:tt1000002") == null
+        }
+        pick(h, "rating", "rating:All")
+        E2E.runOnMain { E2E.findByTag(h.host.rootView, "discover:filters")?.scrollTo(0, 0) }
+        E2E.waitUntil(desc = "Any rating restores Fake Movie 2") {
+            E2E.findByTag(h.host.rootView, "poster:tt1000002") != null
         }
         h.clickTag("dropdown:genre")
         E2E.waitUntil(desc = "genre options listed") { E2E.findByTag(h.host.rootView, "genre:Sci-Fi") != null }
@@ -94,10 +110,13 @@ class UiFeaturesE2E {
             E2E.findByTag(h.host.rootView, "poster:${FakeStremio.MOVIE_ID}") != null
         }
 
-        // 2. Detail: toggle Library and Watched
+        // 2. Detail: verify rating badge, toggle Library and Watched
         h.clickTag("poster:${FakeStremio.MOVIE_ID}")
-        E2E.waitUntil(desc = "detail library and watched buttons ready") {
-            E2E.findByTag(h.host.rootView, "detail:library") != null &&
+        E2E.waitUntil(desc = "detail rating, library and watched buttons ready") {
+            val ratingTv = E2E.findByTag(h.host.rootView, "detail:rating_value") as? TextView
+            E2E.findByTag(h.host.rootView, "detail:rating") != null &&
+                ratingTv?.text?.toString() == "8.5" &&
+                E2E.findByTag(h.host.rootView, "detail:library") != null &&
                 E2E.findByTag(h.host.rootView, "detail:watched") != null
         }
         h.clickTag("detail:library")
@@ -139,13 +158,14 @@ class UiFeaturesE2E {
     @Test
     fun phoneBottomNavigationDiscoverLibraryAndAddonsManager() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            // 1. Bottom navigation visible -> switch to Discover tab
-            E2E.waitUntil(desc = "phone bottom nav ready", onMain = false) {
+            // 1. Bottom navigation visible + rating badge on Home card -> switch to Discover tab
+            E2E.waitUntil(desc = "phone bottom nav and Home rating badge ready", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
                     ok = E2E.findByTag(act.window.decorView, "nav:discover") != null &&
                         E2E.findByTag(act.window.decorView, "nav:addons") != null &&
-                        E2E.findByTag(act.window.decorView, "poster:${FakeStremio.MOVIE_ID}") != null
+                        E2E.findByTag(act.window.decorView, "poster:${FakeStremio.MOVIE_ID}") != null &&
+                        E2E.findByTag(act.window.decorView, "poster_rating:${FakeStremio.MOVIE_ID}") != null
                 }
                 ok
             }
@@ -186,6 +206,45 @@ class UiFeaturesE2E {
                 ok
             }
             E2E.phoneShot("phone-discover-year-genre")
+
+            // 1c. Combine Year + Genre + Rating (8.0+) on Phone Discover -> keeps 2025 Movie 4 (8.7), hides 2025 Movie 2 (6.8)
+            phonePick("rating", "rating:8.0")
+            E2E.waitUntil(desc = "Phone Discover shows 2025 Sci-Fi 8.0+ movies", onMain = false) {
+                var ok = false
+                scenario.onActivity { act ->
+                    ok = E2E.findByTag(act.window.decorView, "poster:tt5202504") != null &&
+                        E2E.findByTag(act.window.decorView, "poster_rating:tt5202504") != null &&
+                        E2E.findByTag(act.window.decorView, "poster:tt5202502") == null
+                }
+                ok
+            }
+            E2E.phoneShot("phone-discover-rating")
+
+            // Open 2025 Movie 4 detail and verify rating pill (8.7), then pop back
+            scenario.onActivity { act ->
+                E2E.findByTag(act.window.decorView, "poster:tt5202504")!!.performClick()
+            }
+            E2E.waitUntil(desc = "Phone Detail shows rating pill 8.7", onMain = false) {
+                var ok = false
+                scenario.onActivity { act ->
+                    val tv = E2E.findByTag(act.window.decorView, "detail:rating_value") as? TextView
+                    ok = E2E.findByTag(act.window.decorView, "detail:rating") != null && tv?.text?.toString() == "8.7"
+                }
+                ok
+            }
+            var detailRating: String? = null
+            scenario.onActivity { act ->
+                detailRating = (E2E.findByTag(act.window.decorView, "detail:rating_value") as? TextView)?.text?.toString()
+            }
+            assertEquals("8.7", detailRating)
+            scenario.onActivity { act ->
+                E2E.findByTag(act.window.decorView, "detail:back")!!.performClick()
+            }
+            E2E.waitUntil(desc = "returned to Discover from Detail", onMain = false) {
+                var ok = false
+                scenario.onActivity { act -> ok = E2E.findByTag(act.window.decorView, "nav:library") != null }
+                ok
+            }
 
             // 2. Switch to Library tab
             scenario.onActivity { act ->

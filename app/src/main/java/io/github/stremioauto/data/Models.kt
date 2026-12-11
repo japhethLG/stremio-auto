@@ -293,6 +293,22 @@ data class CatalogResponse(
     }
 }
 
+private val LEADING_RATING_RE = Regex("^(\\d+(?:\\.\\d+)?)")
+
+fun parseRatingValue(raw: String?): Double? {
+    val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (s.equals("n/a", ignoreCase = true) || s.equals("null", ignoreCase = true) || s.equals("none", ignoreCase = true)) {
+        return null
+    }
+    val num = LEADING_RATING_RE.find(s)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+    return if (num > 0.0 && num <= 10.0) num else null
+}
+
+fun formatRatingValue(raw: String?): String? {
+    val v = parseRatingValue(raw) ?: return null
+    return String.format(java.util.Locale.US, "%.1f", v)
+}
+
 @Serializable
 data class MetaPreview(
     val id: String,
@@ -338,6 +354,12 @@ data class MetaPreview(
         return genres.any { it.equals(target, ignoreCase = true) }
     }
 
+    fun parsedRating(): Double? = parseRatingValue(imdbRating)
+
+    fun formattedRating(): String? = formatRatingValue(imdbRating)
+
+    fun matchesMinRating(minRating: Double): Boolean = (parsedRating() ?: -1.0) + 1e-6 >= minRating
+
     companion object {
         private val EXTRACT_YEAR_RE = Regex("\\b(19\\d{2}|20\\d{2})\\b")
 
@@ -351,7 +373,7 @@ data class MetaPreview(
                 poster = obj["poster"].asCleanString(),
                 posterShape = obj["posterShape"].asCleanString(),
                 releaseInfo = obj["releaseInfo"].asCleanString() ?: obj["year"].asCleanString(),
-                imdbRating = obj["imdbRating"].asCleanString(),
+                imdbRating = obj["imdbRating"].asCleanString() ?: obj["rating"].asCleanString(),
                 genres = obj["genres"].asStringList().ifEmpty { obj["genre"].asStringList() },
                 released = obj["released"].asCleanString(),
             )
@@ -396,6 +418,10 @@ data class MetaDetail(
     val allGenres: List<String> get() = genres.ifEmpty { genre }
     val displayReleaseInfo: String?
         get() = releaseInfo?.takeIf { it.isNotBlank() } ?: year?.takeIf { it.isNotBlank() }
+
+    fun parsedRating(): Double? = parseRatingValue(imdbRating)
+
+    fun formattedRating(): String? = formatRatingValue(imdbRating)
 
     /** Movies with 0 or 1 video entry open directly via Watch; series/multi-video titles show Seasons/Episodes. */
     fun hasSeriesEpisodes(): Boolean =
@@ -464,7 +490,7 @@ data class MetaDetail(
                 description = obj["description"].asCleanString(),
                 releaseInfo = obj["releaseInfo"].asCleanString(),
                 year = obj["year"].asCleanString(),
-                imdbRating = obj["imdbRating"].asCleanString(),
+                imdbRating = obj["imdbRating"].asCleanString() ?: obj["rating"].asCleanString(),
                 runtime = obj["runtime"].asCleanString(),
                 genres = obj["genres"].asStringList(),
                 genre = obj["genre"].asStringList(),

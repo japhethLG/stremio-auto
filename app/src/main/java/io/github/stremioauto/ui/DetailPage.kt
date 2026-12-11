@@ -35,6 +35,7 @@ class DetailPage(
     private val metaId: String,
     private val initialName: String,
     private val initialPoster: String?,
+    private val initialRating: String? = null,
 ) : Page {
     override val pageId: String = "detail"
 
@@ -189,8 +190,13 @@ class DetailPage(
         job = scope.launch {
             try {
                 val m = repo.meta(type, metaId)
+                val resolved = if (m.formattedRating() == null && !initialRating.isNullOrBlank()) {
+                    m.copy(imdbRating = initialRating)
+                } else {
+                    m
+                }
                 loadingOverlay.visibility = View.GONE
-                bind(m)
+                bind(resolved)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -202,6 +208,7 @@ class DetailPage(
                             type = type,
                             name = initialName.ifBlank { metaId },
                             poster = initialPoster,
+                            imdbRating = initialRating,
                             description = "Full metadata unavailable (${t.message ?: "network error"}). You can still browse streams.",
                         ),
                     )

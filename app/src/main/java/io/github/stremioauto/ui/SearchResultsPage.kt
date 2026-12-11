@@ -35,7 +35,7 @@ class SearchResultsPage(
         imageLoader = navigator.app.imageLoader,
         isWatched = { id -> repo.progress.isVideoWatched(id) },
         onNeedItems = {},
-        onItemClick = { item -> navigator.openDetail(item.type, item.id, item.name, item.poster) },
+        onItemClick = { item -> navigator.openDetail(item.type, item.id, item.name, item.poster, item.imdbRating) },
         onSeeAll = {},
     )
 

@@ -22,7 +22,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** "175 min · 2026 · 8.7 [IMDb]": Stremio's meta line under the logo. */
+/** "105 min · 2026  [★ 8.5 IMDb]": Stremio's meta line under the logo. */
 fun metaLine(ctx: Context, config: UiConfig, meta: MetaDetail): LinearLayout {
     val row = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -32,7 +32,6 @@ fun metaLine(ctx: Context, config: UiConfig, meta: MetaDetail): LinearLayout {
     val parts = listOfNotNull(
         meta.runtime?.takeIf { it.isNotBlank() },
         meta.displayReleaseInfo,
-        meta.imdbRating?.takeIf { it.isNotBlank() },
     )
     parts.forEachIndexed { i, p ->
         if (i > 0) {
@@ -53,11 +52,43 @@ fun metaLine(ctx: Context, config: UiConfig, meta: MetaDetail): LinearLayout {
             setSingleLine(true)
         })
     }
-    if (!meta.imdbRating.isNullOrBlank()) {
-        row.addView(imdbBadge(ctx, config.textScale), LinearLayout.LayoutParams(
+    val rating = meta.formattedRating()
+    if (rating != null) {
+        val ratingPill = LinearLayout(ctx).apply {
+            tag = "detail:rating"
+            contentDescription = "IMDb $rating"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(UiColors.BADGE_GOLD_BG, 8, ctx, strokeColor = 0x66F5C518, strokeDp = 1)
+            setPadding(ctx.dp(8), ctx.dp(3), ctx.dp(6), ctx.dp(3))
+            val starDp = if (config.isCar) 16 else 14
+            addView(ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_star)
+                setColorFilter(UiColors.IMDB_YELLOW)
+            }, LinearLayout.LayoutParams(ctx.dp(starDp), ctx.dp(starDp)))
+            addView(TextView(ctx).apply {
+                tag = "detail:rating_value"
+                text = rating
+                setTextColor(Color.WHITE)
+                textSize = size
+                weight(800)
+                includeFontPadding = false
+                setSingleLine(true)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = ctx.dp(4) })
+            addView(imdbBadge(ctx, config.textScale), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = ctx.dp(6) })
+        }
+        row.addView(ratingPill, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { marginStart = ctx.dp(10) })
+        ).apply {
+            if (parts.isNotEmpty()) marginStart = ctx.dp(12)
+        })
     }
     row.visibility = if (row.childCount == 0) View.GONE else View.VISIBLE
     return row

@@ -163,7 +163,7 @@ class HomePage(
         if (cw != null && !cw.streamJson.isNullOrBlank()) {
             config.onStream(cw.toResumeRequest(repo.progress.resumePositionMs(cw.videoId, cw.streamJson)))
         } else {
-            navigator.openDetail(item.type, item.id, item.name, item.poster)
+            navigator.openDetail(item.type, item.id, item.name, item.poster, item.imdbRating)
         }
     }
 
@@ -193,7 +193,7 @@ fun MetaPreview.toCard() = BoardCardItem(
     name = name.ifBlank { id },
     poster = poster,
     releaseInfo = releaseInfo?.takeIf { it.isNotBlank() },
-    imdbRating = imdbRating?.takeIf { it.isNotBlank() },
+    imdbRating = formattedRating(),
 )
 
 fun ContinueWatchingEntry.toCard(): BoardCardItem {

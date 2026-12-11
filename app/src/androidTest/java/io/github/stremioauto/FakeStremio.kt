@@ -467,13 +467,19 @@ class FakeStremio : Closeable {
                     add(if (n % 2 == 1) "Action" else "Sci-Fi")
                     if (n <= 5) add("Drama")
                 }
+                val rating = when (n % 4) {
+                    1 -> "8.5"
+                    2 -> "6.4"
+                    3 -> "7.8"
+                    else -> "8.2"
+                }
                 metaPreviewJson(
                     id = id,
                     type = "movie",
                     name = "Fake Movie $n",
                     poster = "$baseUrl/img/$n.png",
                     releaseInfo = "2026",
-                    imdbRating = "8.5",
+                    imdbRating = rating,
                     genres = genres,
                 )
             }
@@ -498,13 +504,19 @@ class FakeStremio : Closeable {
                         add(if (n % 2 == 1) "Action" else "Sci-Fi")
                         if (n <= 4) add("Drama")
                     }
+                    val rating = when (n % 4) {
+                        1 -> "8.4"
+                        2 -> "6.8"
+                        3 -> "7.6"
+                        else -> "8.7"
+                    }
                     metaPreviewJson(
                         id = id,
                         type = "movie",
                         name = "$yr Movie $n",
                         poster = "$baseUrl/img/${(yr.toIntOrNull() ?: 2026) % 10 * 10 + n}.png",
                         releaseInfo = yr,
-                        imdbRating = "8.4",
+                        imdbRating = rating,
                         genres = genres,
                     )
                 }
@@ -603,12 +615,32 @@ class FakeStremio : Closeable {
     private fun handleMeta(addon: String, type: String, id: String): MockResponse {
         if (addon != "a") return MockResponse().setResponseCode(404)
 
-        if (type == "movie" && (id.startsWith("tt10000") || id.startsWith("tt30000") || id.startsWith("tt40000"))) {
+        if (type == "movie" && (id.startsWith("tt10000") || id.startsWith("tt30000") || id.startsWith("tt40000") || id.startsWith("tt5"))) {
             val num = id.takeLast(2).toIntOrNull() ?: 1
-            val (title, posterNum) = when {
-                id.startsWith("tt30000") -> "Account Pick $num" to (300 + num)
-                id.startsWith("tt40000") -> "Custom Movie $num" to (400 + num)
-                else -> "Fake Movie $num" to num
+            val yr = if (id.startsWith("tt5") && id.length >= 7) id.substring(3, 7) else "2026"
+            val (title, posterNum, rating) = when {
+                id.startsWith("tt30000") -> Triple("Account Pick $num", 300 + num, "9.0")
+                id.startsWith("tt40000") -> Triple("Custom Movie $num", 400 + num, "8.2")
+                id.startsWith("tt5") -> Triple(
+                    "$yr Movie $num",
+                    (yr.toIntOrNull() ?: 2026) % 10 * 10 + num,
+                    when (num % 4) {
+                        1 -> "8.4"
+                        2 -> "6.8"
+                        3 -> "7.6"
+                        else -> "8.7"
+                    },
+                )
+                else -> Triple(
+                    "Fake Movie $num",
+                    num,
+                    when (num % 4) {
+                        1 -> "8.5"
+                        2 -> "6.4"
+                        3 -> "7.8"
+                        else -> "8.2"
+                    },
+                )
             }
             return jsonResponse(200, buildJsonObject {
                 putJsonObject("meta") {
@@ -618,8 +650,8 @@ class FakeStremio : Closeable {
                     put("poster", "$baseUrl/img/$posterNum.png")
                     put("background", "$baseUrl/img/${posterNum + 100}.png")
                     put("description", "Detailed synopsis for $title used in E2E testing.")
-                    put("releaseInfo", "2026")
-                    put("imdbRating", "8.5")
+                    put("releaseInfo", yr)
+                    put("imdbRating", rating)
                     put("runtime", "105 min")
                     putJsonArray("genres") {
                         add("Action")
