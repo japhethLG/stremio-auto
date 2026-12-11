@@ -143,7 +143,7 @@ class CarSurfaceHost(
     fun attach(surface: Surface, width: Int, height: Int, dpi: Int) {
         if (released || width <= 0 || height <= 0 || dpi <= 0) return
         ui.removeCallbacks(releaseDetachedDisplay)
-        CarLink.host = this
+        CarLink.onCarHostAttached(this)
         val wasBgAudio = backgroundAudioOnly
         backgroundAudioOnly = false
 
@@ -292,17 +292,32 @@ class CarSurfaceHost(
 
     fun play(request: PlayRequest) {
         val pp = playerPage ?: return
+        CarLink.stopPhonePlayback(clearSession = false)
         browseShell?.visibility = View.GONE
         pp.view.visibility = View.VISIBLE
         pp.start(request)
         onInvalidateTemplate()
     }
 
-    private fun exitPlayer(popToDetail: Boolean) {
+    fun handoffToPhone(): Pair<PlayRequest, Long>? {
+        val req = currentPlayRequest() ?: return null
+        val pos = player?.positionMs ?: req.startPositionMs
+        playerPage?.stopAndSave()
+        exitPlayer(popToDetail = false, clearSession = false)
+        return req to pos
+    }
+
+    fun reattachSessionCallback() {
+        sessionBridge?.activate()
+    }
+
+    private fun exitPlayer(popToDetail: Boolean, clearSession: Boolean = true) {
         val pp = playerPage ?: return
         pp.view.visibility = View.GONE
         browseShell?.visibility = View.VISIBLE
-        sessionBridge?.clearPlayback()
+        if (clearSession) {
+            sessionBridge?.clearPlayback()
+        }
         if (popToDetail && navigator?.current?.pageId == "streams") {
             navigator?.pop()
         } else {
@@ -506,12 +521,7 @@ class CarSurfaceHost(
         sessionBridge = null
         player?.release()
         player = null
-        if (CarLink.host === this) {
-            CarLink.host = null
-            if (CarLink.pending == null) {
-                CarLink.sharedSession?.setPlaybackState(CarLink.buildPlaybackState(false, savedPos))
-            }
-        }
+        CarLink.onCarHostReleased(this, savedPos)
     }
 
     companion object {

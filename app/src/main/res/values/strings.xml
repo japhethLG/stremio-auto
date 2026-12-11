@@ -35,5 +35,10 @@
     <string name="watched">Watched</string>
     <string name="streams_label">Streams</string>
     <string name="speed_label">Speed</string>
+    <string name="play_on_phone">Phone</string>
+    <string name="play_on_auto">Android Auto</string>
+    <string name="play_on_car_queue">Car (Queue)</string>
+    <string name="switch_to_auto">Auto</string>
+    <string name="switch_to_phone">Watch on Phone</string>
     <string name="driving_warning">Watching video while driving is dangerous and may be illegal. Use only while parked or by passengers.</string>
 </resources>

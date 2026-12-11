@@ -70,6 +70,10 @@ class PlayerPage(
     private val onExitToStreams: () -> Unit,
     private val onExitToDetail: () -> Unit,
     private val onStateForTemplatesChanged: () -> Unit,
+    private val onChooseStreams: (() -> Unit)? = null,
+    private val onSwitchTarget: (() -> Unit)? = null,
+    private val switchTargetIconRes: Int = R.drawable.ic_directions_car,
+    private val switchTargetLabel: String = "Auto",
 ) : CarPlayer.Listener {
 
     private val ui = Handler(Looper.getMainLooper())
@@ -140,9 +144,15 @@ class PlayerPage(
         setOnClickListener { handleBack() }
     }
 
+    private val switchTargetBtn: LinearLayout? = onSwitchTarget?.let { action ->
+        actionPill(switchTargetIconRes, switchTargetLabel, "player:switch_target") {
+            action()
+        }.apply { visibility = View.GONE }
+    }
+
     private val streamsBtn = actionPill(R.drawable.ic_layers, ctx.getString(R.string.streams_label), "player:streams_btn") {
         stopAndSave()
-        onExitToStreams()
+        (onChooseStreams ?: onExitToStreams)()
     }
 
     private val playPauseBtn = ImageButton(ctx).apply {
@@ -220,6 +230,9 @@ class PlayerPage(
         showOverlayTemporarily()
     }
 
+    private lateinit var overlayTopBar: LinearLayout
+    private lateinit var overlayBottomBar: LinearLayout
+
     val overlay: LinearLayout = LinearLayout(ctx).apply {
         tag = "player:overlay"
         orientation = LinearLayout.VERTICAL
@@ -228,7 +241,7 @@ class PlayerPage(
         visibility = View.GONE
 
         // Top cinema gradient scrim bar
-        val topBar = LinearLayout(ctx).apply {
+        overlayTopBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = gradientBg(
@@ -246,9 +259,14 @@ class PlayerPage(
             addView(torrentStatsTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = ctx.dp(8)
             })
+            switchTargetBtn?.let { btn ->
+                addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = ctx.dp(8)
+                })
+            }
             addView(streamsBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
-        addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(overlayTopBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // Transparent middle spacer with centered circular glassmorphic transport buttons
         val middleSpacer = FrameLayout(ctx).apply {
@@ -277,7 +295,7 @@ class PlayerPage(
         addView(middleSpacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Bottom floating glass control dock over cinema scrim
-        val bottomBar = LinearLayout(ctx).apply {
+        overlayBottomBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientBg(
                 colors = intArrayOf(0x0006050B, 0x8806050B.toInt(), 0xD906050B.toInt()),
@@ -318,7 +336,7 @@ class PlayerPage(
             }
             addView(glassDock, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
-        addView(bottomBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(overlayBottomBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
     // In-overlay Audio & Subtitle Track Picker Panel
@@ -369,7 +387,10 @@ class PlayerPage(
             addView(header)
             addView(tracksScrollView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
-        val cardLp = FrameLayout.LayoutParams(ctx.dp(460), ctx.dp(340), Gravity.CENTER).apply {
+        val dm = ctx.resources.displayMetrics
+        val cardW = minOf(ctx.dp(460), (dm.widthPixels - ctx.dp(32)).coerceAtLeast(ctx.dp(280)))
+        val cardH = minOf(ctx.dp(340), (dm.heightPixels - ctx.dp(40)).coerceAtLeast(ctx.dp(220)))
+        val cardLp = FrameLayout.LayoutParams(cardW, cardH, Gravity.CENTER).apply {
             setMargins(ctx.dp(24), ctx.dp(20), ctx.dp(24), ctx.dp(20))
         }
         addView(card, cardLp)
@@ -464,7 +485,7 @@ class PlayerPage(
         setPadding(ctx.dp(24), ctx.dp(12), ctx.dp(24), ctx.dp(12))
         setOnClickListener {
             stopAndSave()
-            onExitToStreams()
+            (onChooseStreams ?: onExitToStreams)()
         }
     }
     val errorPanel: LinearLayout = LinearLayout(ctx).apply {
@@ -482,11 +503,20 @@ class PlayerPage(
     val isTrackPickerVisible: Boolean get() = tracksPanel.visibility == View.VISIBLE
     val hasNextEpisode: Boolean get() = currentRequest?.nextEpisode() != null
 
-    private val tapCatcher: View = View(ctx).apply {
+    internal val tapCatcher: View = View(ctx).apply {
         tag = "player:tap_catcher"
         isClickable = true
         setBackgroundColor(Color.TRANSPARENT)
         setOnClickListener { toggleOverlay() }
+    }
+
+    fun setSwitchTargetVisible(visible: Boolean) {
+        switchTargetBtn?.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun applySystemBarInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        overlayTopBar.setPadding(ctx.dp(18) + left, ctx.dp(14) + top, ctx.dp(18) + right, ctx.dp(20))
+        overlayBottomBar.setPadding(ctx.dp(16) + left, ctx.dp(14), ctx.dp(16) + right, ctx.dp(12) + bottom)
     }
 
     init {

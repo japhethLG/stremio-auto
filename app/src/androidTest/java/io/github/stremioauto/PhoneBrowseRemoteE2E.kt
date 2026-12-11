@@ -36,11 +36,25 @@ class PhoneBrowseRemoteE2E {
     @Test
     fun phoneSearchQueuesPendingThenCarAutoPlaysAndRemoteBarControlsIt() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            // 1. Search "fake" on phone
-            E2E.waitUntil(desc = "phone search input ready", onMain = false) {
+            // 1. Switch output to Car (Queue) before car connects, then search "fake" on phone
+            E2E.waitUntil(desc = "phone search input and target button ready", onMain = false) {
                 var ok = false
                 scenario.onActivity { act ->
-                    ok = E2E.findByTag(act.window.decorView, "phone:search_input") != null
+                    val root = act.window.decorView
+                    ok = E2E.findByTag(root, "phone:search_input") != null &&
+                        E2E.findByTag(root, "phone:target_btn") != null
+                }
+                ok
+            }
+            scenario.onActivity { act ->
+                val root = act.window.decorView
+                E2E.findByTag(root, "phone:target_btn")!!.performClick()
+            }
+            E2E.waitUntil(desc = "Car (Queue) target bar visible", onMain = false) {
+                var ok = false
+                scenario.onActivity { act ->
+                    val bar = E2E.findByTag(act.window.decorView, "phone:target_bar")
+                    ok = bar?.visibility == View.VISIBLE && CarLink.effectiveTarget == PlaybackTarget.CAR
                 }
                 ok
             }

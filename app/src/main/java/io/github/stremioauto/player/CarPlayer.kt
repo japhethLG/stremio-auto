@@ -46,6 +46,7 @@ data class TrackChoice(
 class CarPlayer(
     context: Context,
     private val settings: Settings,
+    private val isCarPlayback: Boolean = true,
 ) {
     interface Listener {
         fun onStateChanged(playbackState: Int, isPlaying: Boolean) {}
@@ -137,7 +138,7 @@ class CarPlayer(
 
     fun ensureAudioFocus() {
         val am = audioManager ?: return
-        if (hasAudioFocus || !exoPlayer.playWhenReady) return
+        if (hasAudioFocus || currentRequest == null || !exoPlayer.playWhenReady || exoPlayer.playbackState == Player.STATE_IDLE) return
         val res = am.requestAudioFocus(focusRequest)
         if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             hasAudioFocus = true
@@ -204,7 +205,7 @@ class CarPlayer(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
                 lastError = null
-                if (exoPlayer.playWhenReady && !hasAudioFocus && MediaService.isForeground) {
+                if (exoPlayer.playWhenReady && !hasAudioFocus && (MediaService.isForeground || !isCarPlayback)) {
                     ensureAudioFocus()
                 }
             }
@@ -223,7 +224,7 @@ class CarPlayer(
             if (isPlaying) {
                 mainHandler.removeCallbacks(idlePauseRunnable)
                 startTicking()
-                if (!hasAudioFocus && MediaService.isForeground) {
+                if (!hasAudioFocus && (MediaService.isForeground || !isCarPlayback)) {
                     ensureAudioFocus()
                 }
             } else if (exoPlayer.playbackState != Player.STATE_BUFFERING || !exoPlayer.playWhenReady) {
@@ -299,7 +300,9 @@ class CarPlayer(
     fun applyVideoCap() {
         val builder = trackSelector.buildUponParameters()
             .setExceedVideoConstraintsIfNecessary(true)
-        if (settings.limitCarVideo720p) {
+        if (!isCarPlayback) {
+            builder.clearVideoSizeConstraints()
+        } else if (settings.limitCarVideo720p) {
             val maxW = if (carMaxWidth > 0) minOf(carMaxWidth, 1280) else 1280
             val maxH = if (carMaxHeight > 0) minOf(carMaxHeight, 720) else 720
             builder.setMaxVideoSize(maxW, maxH)
@@ -380,7 +383,7 @@ class CarPlayer(
                 request.name,
                 request.episodeLabel ?: request.addonName,
             )
-            if (MediaService.isForeground) {
+            if (MediaService.isForeground || !isCarPlayback) {
                 ensureAudioFocus()
             }
         } catch (t: Throwable) {
@@ -402,7 +405,7 @@ class CarPlayer(
         }
         exoPlayer.play()
         startTicking()
-        if (MediaService.isForeground) {
+        if (MediaService.isForeground || !isCarPlayback) {
             ensureAudioFocus()
         }
     }
@@ -447,6 +450,7 @@ class CarPlayer(
         mainHandler.removeCallbacks(idlePauseRunnable)
         stopTicking()
         val prevHash = currentTorrentInfo()?.first
+        exoPlayer.playWhenReady = false
         exoPlayer.stop()
         abandonAudioFocus()
         MediaService.stopPlaybackForeground(appContext)

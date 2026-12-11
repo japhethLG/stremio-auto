@@ -86,4 +86,14 @@ class CarHelpersTest {
         wk.key(false, KeyEvent.KEYCODE_MEDIA_PREVIOUS, 0, false)
         assertEquals(listOf(Wheel.BACK, Wheel.BACK), events)
     }
+
+    @Test
+    fun playbackTargetResolutionRules() {
+        assertEquals(PlaybackTarget.PHONE, CarLink.resolveTarget(isCarConnected = false, override = null))
+        assertEquals(PlaybackTarget.PHONE, CarLink.resolveTarget(isCarConnected = false, override = PlaybackTarget.PHONE))
+        assertEquals(PlaybackTarget.CAR, CarLink.resolveTarget(isCarConnected = false, override = PlaybackTarget.CAR))
+        assertEquals(PlaybackTarget.CAR, CarLink.resolveTarget(isCarConnected = true, override = null))
+        assertEquals(PlaybackTarget.CAR, CarLink.resolveTarget(isCarConnected = true, override = PlaybackTarget.CAR))
+        assertEquals(PlaybackTarget.PHONE, CarLink.resolveTarget(isCarConnected = true, override = PlaybackTarget.PHONE))
+    }
 }

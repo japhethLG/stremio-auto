@@ -107,12 +107,18 @@ class SessionBridge(
     }
 
     init {
-        CarLink.activeSessionCallback = callback
-        session.setCallback(callback, ui)
+        activate()
         player.addListener(this)
     }
 
+    fun activate() {
+        if (released) return
+        CarLink.activeSessionCallback = callback
+        session.setCallback(callback, ui)
+    }
+
     fun publishRequest(request: PlayRequest) {
+        activate()
         if (!session.isActive) session.isActive = true
         val title = request.name
         val artist = request.episodeLabel?.takeIf { it.isNotBlank() } ?: request.addonName
@@ -196,7 +202,12 @@ class SessionBridge(
         player.removeListener(this)
         if (CarLink.activeSessionCallback === callback) {
             CarLink.activeSessionCallback = null
-            session.setCallback(CarLink.idleCallback, ui)
+            val liveHost = CarLink.host
+            if (liveHost != null && liveHost.isAttached) {
+                liveHost.reattachSessionCallback()
+            } else {
+                session.setCallback(CarLink.idleCallback, ui)
+            }
         }
     }
 }

@@ -33,6 +33,7 @@ import io.github.stremioauto.ui.styleSeekBar
 class RemoteBar(
     ctx: Context,
     private val controller: MediaController,
+    private val onSwitchToPhone: (() -> Unit)? = null,
 ) : LinearLayout(ctx) {
     private val handler = Handler(Looper.getMainLooper())
     private var dragging = false
@@ -80,6 +81,9 @@ class RemoteBar(
             }
         }
     }
+    private val switchPhoneBtn = button(R.drawable.ic_smartphone, R.string.switch_to_phone, "remote:switch_phone", 36) {
+        onSwitchToPhone?.invoke()
+    }
     private val nextBtn = button(R.drawable.ic_skip_next, R.string.next, "remote:next", 36) {
         controller.transportControls.skipToNext()
     }
@@ -93,6 +97,9 @@ class RemoteBar(
     private val controlsRow = LinearLayout(ctx).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        addView(switchPhoneBtn, LayoutParams(ctx.dp(36), ctx.dp(36)).apply {
+            marginEnd = ctx.dp(6)
+        })
         addView(playPause, LayoutParams(ctx.dp(40), ctx.dp(40)))
         addView(nextBtn, LayoutParams(ctx.dp(36), ctx.dp(36)).apply {
             marginStart = ctx.dp(4)
@@ -276,6 +283,7 @@ class RemoteBar(
         val dSec = ((m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L) / 1000L).coerceAtLeast(0L)
         seek.max = dSec.toInt()
         seek.isEnabled = dSec > 0 && lastCarOpen
+        switchPhoneBtn.visibility = if (lastCarOpen && onSwitchToPhone != null) View.VISIBLE else View.GONE
         playPause.isEnabled = lastCarOpen
         nextBtn.isEnabled = lastCarOpen
         rewindBtn.isEnabled = lastCarOpen

@@ -37,6 +37,7 @@ import io.github.stremioauto.ui.UiModeKind
 import io.github.stremioauto.ui.accentButtonBg
 import io.github.stremioauto.ui.appBackground
 import io.github.stremioauto.ui.dp
+import io.github.stremioauto.ui.ovalBg
 import io.github.stremioauto.ui.pressableBg
 import io.github.stremioauto.ui.roundedBg
 import io.github.stremioauto.ui.weight
@@ -58,6 +59,15 @@ class MainActivity : Activity() {
     private lateinit var logo: View
     private lateinit var clearBtn: ImageButton
     private lateinit var searchBtn: ImageButton
+    private lateinit var targetBtn: ImageButton
+    private lateinit var targetBar: FrameLayout
+    private lateinit var targetPhoneSeg: LinearLayout
+    private lateinit var targetPhoneIcon: ImageView
+    private lateinit var targetPhoneLabel: TextView
+    private lateinit var targetCarSeg: LinearLayout
+    private lateinit var targetCarDot: View
+    private lateinit var targetCarIcon: ImageView
+    private lateinit var targetCarLabel: TextView
     private lateinit var bannersContainer: LinearLayout
     private lateinit var bottomNav: LinearLayout
     private lateinit var navigator: Navigator
@@ -67,6 +77,10 @@ class MainActivity : Activity() {
     private var signInBannerDismissed = false
     private var updateOffer: ReleaseInfo? = null
     private val navTabViews = mutableMapOf<BrowseTab, Pair<ImageView, TextView>>()
+    private val carStateListener: () -> Unit = {
+        updatePlaybackTargetUi()
+        if (::remoteBar.isInitialized) remoteBar.refreshNow()
+    }
 
     companion object {
         private const val EXTRA_DEEP_LINK_HANDLED = "io.github.stremioauto.EXTRA_DEEP_LINK_HANDLED"
@@ -75,6 +89,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = AppGraph.get(this)
+        CarLink.ensureCarConnectionObserver(this)
         if (!BuildConfig.DEBUG) {
             Updates.schedule(this)
             askForNotificationsOnce()
@@ -151,13 +166,27 @@ class MainActivity : Activity() {
             addView(clearBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
             addView(searchBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
+        targetBtn = ImageButton(this).apply {
+            tag = "phone:target_btn"
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnClickListener {
+                val next = if (CarLink.effectiveTarget == PlaybackTarget.CAR) {
+                    PlaybackTarget.PHONE
+                } else {
+                    PlaybackTarget.CAR
+                }
+                switchPlaybackTarget(next)
+            }
+        }
         topBar = LinearLayout(this).apply {
             tag = "phone:top_bar"
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            addView(logo, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) })
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addView(logo, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) })
             addView(pill, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(targetBtn, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) })
         }
         root.addView(topBar)
 
@@ -167,8 +196,11 @@ class MainActivity : Activity() {
         val navContainer = FrameLayout(this).apply { tag = "phone:nav_container" }
         root.addView(navContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        targetBar = buildTargetBar()
+        root.addView(targetBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
         val controller = MediaController(this, CarLink.mediaSession(this).sessionToken)
-        remoteBar = RemoteBar(this, controller)
+        remoteBar = RemoteBar(this, controller, onSwitchToPhone = { switchPlaybackTarget(PlaybackTarget.PHONE) })
         root.addView(remoteBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         bottomNav = LinearLayout(this).apply {
@@ -197,6 +229,7 @@ class MainActivity : Activity() {
         navigator = Navigator(this, navContainer, config, app)
         navigator.openTab(BrowseTab.HOME)
         if (savedInstanceState == null) handleIncomingIntent(intent)
+        updatePlaybackTargetUi()
         updateChrome()
     }
 
@@ -274,6 +307,154 @@ class MainActivity : Activity() {
             views.second.setTextColor(if (selected) UiColors.TEXT_PRIMARY else UiColors.TEXT_MUTED)
             views.second.weight(if (selected) 700 else 500)
         }
+        updatePlaybackTargetUi()
+    }
+
+    private fun buildTargetBar(): FrameLayout {
+        targetPhoneIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_smartphone)
+        }
+        targetPhoneLabel = TextView(this).apply {
+            text = getString(R.string.play_on_phone)
+            textSize = 13.5f
+            includeFontPadding = false
+            setSingleLine(true)
+            setPadding(dp(7), 0, 0, 0)
+        }
+        targetPhoneSeg = LinearLayout(this).apply {
+            tag = "target:phone"
+            contentDescription = getString(R.string.play_on_phone)
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            minimumHeight = dp(40)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            addView(targetPhoneIcon, LinearLayout.LayoutParams(dp(18), dp(18)))
+            addView(targetPhoneLabel)
+            setOnClickListener { switchPlaybackTarget(PlaybackTarget.PHONE) }
+        }
+
+        targetCarDot = View(this).apply {
+            background = ovalBg(UiColors.PLAY_GREEN)
+            visibility = View.GONE
+        }
+        targetCarIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_directions_car)
+        }
+        targetCarLabel = TextView(this).apply {
+            text = getString(R.string.play_on_auto)
+            textSize = 13.5f
+            includeFontPadding = false
+            setSingleLine(true)
+            setPadding(dp(7), 0, 0, 0)
+        }
+        targetCarSeg = LinearLayout(this).apply {
+            tag = "target:car"
+            contentDescription = getString(R.string.play_on_auto)
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            minimumHeight = dp(40)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            addView(targetCarDot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) })
+            addView(targetCarIcon, LinearLayout.LayoutParams(dp(18), dp(18)))
+            addView(targetCarLabel)
+            setOnClickListener { switchPlaybackTarget(PlaybackTarget.CAR) }
+        }
+
+        val track = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedBg(UiColors.SURFACE, 14, this@MainActivity, strokeColor = UiColors.OUTLINE, strokeDp = 1)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            addView(targetPhoneSeg, LinearLayout.LayoutParams(0, dp(40), 1f))
+            addView(targetCarSeg, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginStart = dp(4) })
+        }
+
+        return FrameLayout(this).apply {
+            tag = "phone:target_bar"
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            visibility = View.GONE
+            addView(track, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun updatePlaybackTargetUi() {
+        if (!::targetBtn.isInitialized || !::targetBar.isInitialized) return
+        val connected = CarLink.isCarConnected
+        val target = CarLink.effectiveTarget
+        val isCar = target == PlaybackTarget.CAR
+
+        targetBtn.setImageResource(if (isCar) R.drawable.ic_directions_car else R.drawable.ic_smartphone)
+        targetBtn.contentDescription = if (isCar) {
+            "Playback output: Android Auto"
+        } else {
+            "Playback output: Phone"
+        }
+        when {
+            isCar && connected -> {
+                targetBtn.background = pressableBg(
+                    roundedBg(UiColors.BADGE_GREEN_BG, 14, this, strokeColor = UiColors.PLAY_GREEN, strokeDp = 1),
+                    14,
+                    this,
+                )
+                targetBtn.setColorFilter(UiColors.BADGE_GREEN_TEXT)
+            }
+            isCar -> {
+                targetBtn.background = pressableBg(
+                    roundedBg(UiColors.BADGE_VIOLET_BG, 14, this, strokeColor = UiColors.ACCENT, strokeDp = 1),
+                    14,
+                    this,
+                )
+                targetBtn.setColorFilter(UiColors.ACCENT_LIGHT)
+            }
+            connected -> {
+                targetBtn.background = pressableBg(
+                    roundedBg(UiColors.SURFACE_ELEVATED, 14, this, strokeColor = UiColors.ACCENT, strokeDp = 1),
+                    14,
+                    this,
+                )
+                targetBtn.setColorFilter(UiColors.ACCENT_LIGHT)
+            }
+            else -> {
+                targetBtn.background = pressableBg(
+                    roundedBg(UiColors.SURFACE_ELEVATED, 14, this),
+                    14,
+                    this,
+                )
+                targetBtn.setColorFilter(UiColors.TEXT_SECONDARY)
+            }
+        }
+
+        val showBar = connected || isCar
+        targetBar.visibility = if (showBar) View.VISIBLE else View.GONE
+        val extraBottom = if (::bottomNav.isInitialized && bottomNav.visibility != View.VISIBLE &&
+            ::remoteBar.isInitialized && remoteBar.visibility != View.VISIBLE
+        ) dp(8) else dp(4)
+        targetBar.setPadding(dp(12), dp(4), dp(12), extraBottom)
+
+        targetPhoneSeg.background = if (!isCar) {
+            pressableBg(roundedBg(UiColors.ACCENT, 10, this), 10, this)
+        } else {
+            pressableBg(roundedBg(Color.TRANSPARENT, 10, this), 10, this)
+        }
+        targetPhoneIcon.setColorFilter(if (!isCar) Color.WHITE else UiColors.TEXT_SECONDARY)
+        targetPhoneLabel.setTextColor(if (!isCar) Color.WHITE else UiColors.TEXT_SECONDARY)
+        targetPhoneLabel.weight(if (!isCar) 700 else 600)
+
+        targetCarSeg.background = if (isCar) {
+            pressableBg(roundedBg(UiColors.ACCENT, 10, this), 10, this)
+        } else {
+            pressableBg(roundedBg(Color.TRANSPARENT, 10, this), 10, this)
+        }
+        targetCarDot.visibility = if (connected) View.VISIBLE else View.GONE
+        targetCarIcon.setColorFilter(if (isCar) Color.WHITE else UiColors.TEXT_SECONDARY)
+        targetCarLabel.text = getString(if (connected) R.string.play_on_auto else R.string.play_on_car_queue)
+        targetCarLabel.setTextColor(if (isCar) Color.WHITE else UiColors.TEXT_SECONDARY)
+        targetCarLabel.weight(if (isCar) 700 else 600)
+    }
+
+    private fun switchPlaybackTarget(target: PlaybackTarget) {
+        CarLink.switchTarget(this, target)
+        updatePlaybackTargetUi()
+        remoteBar.refreshNow()
     }
 
     private fun submitSearch() {
@@ -292,25 +473,37 @@ class MainActivity : Activity() {
     }
 
     private fun onStreamSelected(request: PlayRequest) {
-        CarLink.playInCar(this, request)
+        CarLink.playFromPhone(this, request)
+        updatePlaybackTargetUi()
         remoteBar.refreshNow()
     }
 
     override fun onStart() {
         super.onStart()
+        CarLink.addListener(carStateListener)
         remoteBar.setUiVisible(true)
+        updatePlaybackTargetUi()
     }
 
     override fun onStop() {
+        CarLink.removeListener(carStateListener)
         remoteBar.setUiVisible(false)
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
+        CarLink.pendingOpenDetail?.let { req ->
+            CarLink.pendingOpenDetail = null
+            val cur = navigator.current
+            if (cur !is DetailPage && cur !is StreamsPage) {
+                navigator.openDetail(req.type, req.metaId, req.name, req.poster)
+            }
+        }
         refreshBanners()
         checkForUpdate()
         remoteBar.refreshNow()
+        updatePlaybackTargetUi()
         updateChrome()
         navigator.current?.onShown()
     }

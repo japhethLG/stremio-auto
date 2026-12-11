@@ -62,7 +62,7 @@ class MediaService : MediaBrowserService() {
         if (existing != null) return
         val ch = NotificationChannel(
             CHANNEL_ID,
-            "Car Playback",
+            "Media Playback",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             setSound(null, null)
