@@ -131,6 +131,7 @@ class Navigator(
     }
 
     fun openSearch(query: String) {
+        app.settings.addSearchHistory(query)
         val cur = current
         if (cur is SearchResultsPage) {
             stack.removeAt(stack.lastIndex)

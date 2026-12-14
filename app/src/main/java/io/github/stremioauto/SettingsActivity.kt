@@ -365,6 +365,15 @@ class SettingsActivity : Activity() {
                 checked = app.settings.skipIntroEnabled,
             ) { app.settings.skipIntroEnabled = it },
         )
+        playbackCard.addView(cardDivider())
+        playbackCard.addView(
+            toggleRow(
+                title = "Hands-free auto-skip intro",
+                subtitle = "Automatically skip verified IntroDB/AniSkip intros & recaps without tapping",
+                tagName = "settings:auto_skip_intro",
+                checked = app.settings.autoSkipIntro,
+            ) { app.settings.autoSkipIntro = it },
+        )
         body.addView(playbackCard)
 
         // 4b. Auto-pick stream rules

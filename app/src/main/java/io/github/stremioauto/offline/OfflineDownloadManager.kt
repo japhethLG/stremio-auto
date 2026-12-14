@@ -62,6 +62,7 @@ class OfflineDownloadManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val activeHttpStores = ConcurrentHashMap<String, HttpProgressiveStore>()
+    private val activeHlsStores = ConcurrentHashMap<String, HlsOfflineStore>()
     private val pausedByPlaybackIds = CopyOnWriteArraySet<String>()
     private val pausedByThermalIds = CopyOnWriteArraySet<String>()
     private val stateLock = Any()
@@ -176,10 +177,15 @@ class OfflineDownloadManager(
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
+    fun isHlsStream(stream: StreamItem): Boolean {
+        val u = stream.url?.lowercase().orEmpty()
+        return (u.startsWith("http://") || u.startsWith("https://")) &&
+            (u.contains(".m3u8") || u.contains("/hls/"))
+    }
+
     fun isStreamDownloadable(stream: StreamItem): Boolean {
         if (!stream.url.isNullOrBlank()) {
             val u = stream.url.lowercase()
-            if (u.contains(".m3u8") || u.contains("/hls/")) return false
             return u.startsWith("http://") || u.startsWith("https://")
         }
         return !stream.infoHash.isNullOrBlank()
@@ -257,6 +263,7 @@ class OfflineDownloadManager(
         val parsed = StreamBadgeParser.parseCard(stream, request.addonName, serverReachable = true)
         val badgeSummary = listOfNotNull(parsed.resolution, parsed.sizeLabel, parsed.hdr, parsed.audio).joinToString(" · ")
         val isTorrent = stream.url.isNullOrBlank() && !stream.infoHash.isNullOrBlank()
+        val isHls = !isTorrent && isHlsStream(stream)
         val playable = StreamResolver.resolve(stream, "")
         val initialStatus = if (wifiBlocked) DownloadStatus.WAITING_FOR_WIFI else DownloadStatus.QUEUED
 
@@ -267,7 +274,11 @@ class OfflineDownloadManager(
             type = request.type,
             name = request.name,
             episodeLabel = request.episodeLabel,
-            sourceKind = if (isTorrent) DownloadSourceKind.TORRENT else DownloadSourceKind.HTTP,
+            sourceKind = when {
+                isTorrent -> DownloadSourceKind.TORRENT
+                isHls -> DownloadSourceKind.HLS
+                else -> DownloadSourceKind.HTTP
+            },
             status = initialStatus,
             totalBytes = estimatedBytes,
             streamJson = request.streamJson,
@@ -567,6 +578,9 @@ class OfflineDownloadManager(
             DownloadSourceKind.HTTP -> {
                 activeHttpStores.remove(downloadId)?.close(deletePartFiles = true)
             }
+            DownloadSourceKind.HLS -> {
+                activeHlsStores.remove(downloadId)?.close(deleteFiles = true)
+            }
         }
         store.delete(downloadId)
         pumpQueue()
@@ -653,10 +667,10 @@ class OfflineDownloadManager(
         return count
     }
 
-    /** Re-resolves a fresh stream URL from addons for a [DownloadStatus.LINK_EXPIRED] HTTP download. */
+    /** Re-resolves a fresh stream URL from addons for a [DownloadStatus.LINK_EXPIRED] HTTP/HLS download. */
     fun refreshAndResume(downloadId: String) {
         val rec = store.get(downloadId) ?: return
-        if (rec.sourceKind != DownloadSourceKind.HTTP) {
+        if (rec.sourceKind != DownloadSourceKind.HTTP && rec.sourceKind != DownloadSourceKind.HLS) {
             resume(downloadId)
             return
         }
@@ -692,6 +706,7 @@ class OfflineDownloadManager(
                     )
                 }
                 activeHttpStores[downloadId]?.updateSource(playable.url, playable.headers)
+                activeHlsStores[downloadId]?.updateSource(playable.url, playable.headers)
                 pumpQueue()
                 notifyListeners(immediate = true)
             } catch (t: Throwable) {
@@ -835,6 +850,7 @@ class OfflineDownloadManager(
     private fun applyThermalThrottle(factor: Float) {
         BuiltInServerController.applyThermalThrottle(factor)
         activeHttpStores.values.forEach { it.thermalThrottleFactor = factor }
+        activeHlsStores.values.forEach { it.thermalThrottleFactor = factor }
     }
 
     // -------------------------------------------------------------------------
@@ -927,6 +943,18 @@ class OfflineDownloadManager(
                 }
                 hs.startWorker()
             }
+            DownloadSourceKind.HLS -> {
+                val url = record.sourceUrl
+                if (url.isNullOrBlank()) {
+                    store.update(record.id) { it.copy(status = DownloadStatus.FAILED, errorMessage = "Missing HLS URL") }
+                    pumpQueue()
+                    return
+                }
+                val hls = activeHlsStores[record.id]?.takeIf { !it.isClosed() } ?: createHlsStore(record).also {
+                    activeHlsStores[record.id] = it
+                }
+                hls.startWorker()
+            }
         }
     }
 
@@ -1001,6 +1029,71 @@ class OfflineDownloadManager(
         )
     }
 
+    private fun createHlsStore(record: DownloadRecord): HlsOfflineStore {
+        return HlsOfflineStore(
+            dir = store.dirFor(record.id),
+            initialUrl = record.sourceUrl.orEmpty(),
+            initialHeaders = record.requestHeaders,
+            http = http,
+            maxResolution = settings.autoPickMaxResolution,
+            preferredAudioLang = settings.preferredAudioLang,
+            onProgress = { downloaded, estimatedTotal, speed ->
+                store.update(record.id) {
+                    it.copy(
+                        bytesDownloaded = downloaded,
+                        totalBytes = if (estimatedTotal > 0L) estimatedTotal else it.totalBytes,
+                        speedBytesPerSec = speed,
+                    )
+                }
+                updateServiceNotification(immediate = false)
+                notifyListeners(immediate = false)
+            },
+            onCompleted = { playlistFile, totalBytes ->
+                activeHlsStores.remove(record.id)
+                store.update(record.id) {
+                    it.copy(
+                        status = DownloadStatus.COMPLETED,
+                        bytesDownloaded = totalBytes,
+                        totalBytes = totalBytes,
+                        speedBytesPerSec = 0L,
+                        mediaPath = playlistFile.absolutePath,
+                        completedAt = System.currentTimeMillis(),
+                        errorMessage = null,
+                    )
+                }
+                pumpQueue()
+                updateServiceNotification(immediate = true)
+                notifyListeners(immediate = true)
+            },
+            onLinkExpired = { code ->
+                activeHlsStores.remove(record.id)?.close(deleteFiles = false)
+                store.update(record.id) {
+                    it.copy(
+                        status = DownloadStatus.LINK_EXPIRED,
+                        speedBytesPerSec = 0L,
+                        errorMessage = "Link expired (HTTP $code) — tap Refresh to resume",
+                    )
+                }
+                pumpQueue()
+                updateServiceNotification(immediate = true)
+                notifyListeners(immediate = true)
+            },
+            onFailed = { msg ->
+                activeHlsStores.remove(record.id)?.close(deleteFiles = false)
+                store.update(record.id) {
+                    it.copy(
+                        status = DownloadStatus.FAILED,
+                        speedBytesPerSec = 0L,
+                        errorMessage = msg,
+                    )
+                }
+                pumpQueue()
+                updateServiceNotification(immediate = true)
+                notifyListeners(immediate = true)
+            },
+        )
+    }
+
     private fun stopActiveTransport(record: DownloadRecord, keepPartialFiles: Boolean) {
         when (record.sourceKind) {
             DownloadSourceKind.TORRENT -> {
@@ -1020,6 +1113,12 @@ class OfflineDownloadManager(
                 if (hs != null) {
                     if (keepPartialFiles) hs.close(deletePartFiles = false)
                     else hs.close(deletePartFiles = true)
+                }
+            }
+            DownloadSourceKind.HLS -> {
+                val hls = activeHlsStores.remove(record.id)
+                if (hls != null) {
+                    hls.close(deleteFiles = !keepPartialFiles)
                 }
             }
         }
@@ -1220,6 +1319,8 @@ class OfflineDownloadManager(
         monitorExec.shutdownNow()
         activeHttpStores.values.forEach { runCatching { it.close(deletePartFiles = false) } }
         activeHttpStores.clear()
+        activeHlsStores.values.forEach { runCatching { it.close(deleteFiles = false) } }
+        activeHlsStores.clear()
         DownloadService.stop(appContext)
         scope.cancel()
         listeners.clear()

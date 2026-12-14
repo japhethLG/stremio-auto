@@ -120,6 +120,7 @@ class PlayerPage(
     private var activeSkipSegment: SkipSegment? = null
     private var manualSkipDismissed = false
     private var skipIntroHiddenForPip = false
+    private val autoSkippedSegmentKeys = HashSet<String>()
 
     // Sleep timer state
     private var sleepMode: SleepMode = SleepMode.OFF
@@ -1044,6 +1045,7 @@ class PlayerPage(
         skipSegments = emptyList()
         activeSkipSegment = null
         manualSkipDismissed = false
+        autoSkippedSegmentKeys.clear()
         skipIntroBtn.visibility = View.GONE
 
         titleTv.text = request.name
@@ -1405,6 +1407,11 @@ class PlayerPage(
             request.videoId.contains(':') ||
             !request.episodeLabel.isNullOrBlank()
 
+    internal fun injectSkipSegmentsForTest(segments: List<SkipSegment>) {
+        skipSegments = segments
+        updateSkipIntroPill(player.positionMs)
+    }
+
     private fun updateSkipIntroPill(positionMs: Long) {
         val req = currentRequest
         if (req == null ||
@@ -1422,6 +1429,16 @@ class PlayerPage(
             positionMs >= seg.startMs && positionMs < (seg.endMs - 1_500L)
         }
         if (matched != null) {
+            val segKey = "${matched.type}:${matched.startMs}:${matched.endMs}"
+            if (app.settings.autoSkipIntro && matched.isAutoSkippable && segKey !in autoSkippedSegmentKeys) {
+                autoSkippedSegmentKeys.add(segKey)
+                activeSkipSegment = null
+                skipIntroBtn.visibility = View.GONE
+                player.seekTo(matched.endMs)
+                showStatusToast("Auto-skipped ${matched.label}")
+                showSkipMessage("Auto-skipped ${matched.label}")
+                return
+            }
             activeSkipSegment = matched
             skipIntroLabelTv.text = "Skip ${matched.label}"
             skipIntroBtn.visibility = View.VISIBLE

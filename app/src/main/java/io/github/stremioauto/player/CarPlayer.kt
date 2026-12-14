@@ -479,13 +479,17 @@ class CarPlayer(
             mainHandler.removeCallbacks(idlePauseRunnable)
 
             val localDsFactory = DefaultDataSource.Factory(appContext)
+            val isLocalHls = completedFile.extension.equals("m3u8", ignoreCase = true)
             lastDataSourceFactory = localDsFactory
             lastMediaUri = fileUri
-            lastMimeTypeHint = null
+            lastMimeTypeHint = if (isLocalHls) MimeTypes.APPLICATION_M3U8 else null
             lastOfflineSubtitles = offlineRecord.subtitles
             val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
                 .setDataSourceFactory(localDsFactory)
             val itemBuilder = MediaItem.Builder().setUri(fileUri)
+            if (isLocalHls) {
+                itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
             val localSubs = offlineRecord.subtitles.mapNotNull { sub ->
                 val f = File(sub.localPath)
                 if (!f.isFile) return@mapNotNull null
@@ -652,8 +656,15 @@ class CarPlayer(
     fun canPromoteCurrentPlayback(): Boolean {
         if (isPlayingOffline || currentRequest == null || currentPlayable == null || downloads == null) return false
         if (activeDownloadId != null) return false
-        if (currentPlayable?.needsServer == true) {
+        val playable = currentPlayable ?: return false
+        if (playable.needsServer) {
             return settings.testServerUrlOverride == null && currentTorrentInfo() != null
+        }
+        val isHls = playable.mimeTypeHint == MimeTypes.APPLICATION_M3U8 ||
+            playable.url.contains(".m3u8", ignoreCase = true) ||
+            playable.url.contains("/hls/", ignoreCase = true)
+        if (isHls && playable.url.startsWith("http", ignoreCase = true)) {
+            return true
         }
         return promotableHttpSession != null
     }
@@ -667,6 +678,12 @@ class CarPlayer(
         val dl = downloads ?: return DownloadStartResult.Unsupported("Downloads unavailable")
         val activeSub = selectedExternalSubtitle()
         val torrent = currentTorrentInfo()
+        val playable = currentPlayable
+        val isHls = playable != null &&
+            !playable.needsServer &&
+            (playable.mimeTypeHint == MimeTypes.APPLICATION_M3U8 ||
+                playable.url.contains(".m3u8", ignoreCase = true) ||
+                playable.url.contains("/hls/", ignoreCase = true))
         val result = if (torrent != null && settings.testServerUrlOverride == null) {
             dl.promoteTorrentMidWatch(
                 request = req,
@@ -675,6 +692,14 @@ class CarPlayer(
                 infoHash = torrent.first,
                 fileIdx = torrent.second,
                 allowCellular = allowCellular,
+                queueForWifiIfMetered = queueForWifiIfMetered,
+            )
+        } else if (isHls) {
+            dl.enqueue(
+                request = req,
+                meta = meta,
+                allowCellular = allowCellular,
+                replaceExisting = false,
                 queueForWifiIfMetered = queueForWifiIfMetered,
             )
         } else {

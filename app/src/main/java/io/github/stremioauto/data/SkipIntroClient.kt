@@ -16,7 +16,15 @@ data class SkipSegment(
     val label: String,
     val startMs: Long,
     val endMs: Long,
-)
+) {
+    /** Only verified intro/recap segments auto-skip hands-free; credits stay manual so post-credits scenes aren't missed. */
+    val isAutoSkippable: Boolean
+        get() = type.lowercase() in AUTO_SKIP_TYPES
+
+    companion object {
+        private val AUTO_SKIP_TYPES = setOf("intro", "recap", "op", "mixed-op")
+    }
+}
 
 /**
  * Zero-account intro/recap/credits timestamp lookup using public IntroDB (IMDb TV series)

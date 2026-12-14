@@ -100,13 +100,13 @@ class SmartFeaturesTest {
         assertEquals(3, fallbacks.size)
         assertTrue(fallbacks.none { it.streamJson == rd1080.rawJsonString() })
 
-        // Downloadable-only drops HLS (.m3u8) streams; with 4K allowed, 14.5 GB 4K WEB-DL beats both 1080p and 48 GB REMUX
+        // Downloadable-only now allows HLS (.m3u8) streams; with 4K allowed, 14.5 GB 4K WEB-DL beats both 1080p and 48 GB REMUX
         val downloadable = StreamAutoPicker.rank(
             groups = groups,
             prefs = AutoPickPrefs(maxResolution = 0, maxSizeGb = 0, preferDebrid = true, minSeeders = 0),
             downloadableOnly = true,
         )
-        assertFalse(downloadable.any { it.stream.url?.contains(".m3u8") == true })
+        assertTrue(downloadable.any { it.stream.url?.contains(".m3u8") == true })
         assertEquals(rd4kWebDl.url, downloadable.first().stream.url)
         assertTrue(
             "Reasonable 4K WEB-DL should outrank gigantic 48 GB REMUX",

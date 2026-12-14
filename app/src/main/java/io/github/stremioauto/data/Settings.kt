@@ -172,6 +172,33 @@ class Settings(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(KEY_SKIP_INTRO_ENABLED, true)
         set(value) { prefs.edit().putBoolean(KEY_SKIP_INTRO_ENABLED, value).apply() }
 
+    var autoSkipIntro: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SKIP_INTRO, false)
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_SKIP_INTRO, value).apply() }
+
+    fun searchHistory(): List<String> {
+        val raw = prefs.getString(KEY_SEARCH_HISTORY, null) ?: return emptyList()
+        return runCatching { stremioJson.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun addSearchHistory(query: String) {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return
+        val lower = cleaned.lowercase()
+        if (lower.contains("://") || lower.contains("manifest.json")) return
+        val updated = listOf(cleaned) + searchHistory().filterNot { it.equals(cleaned, ignoreCase = true) }
+        prefs.edit().putString(KEY_SEARCH_HISTORY, stremioJson.encodeToString(updated.take(MAX_SEARCH_HISTORY))).apply()
+    }
+
+    fun removeSearchHistory(query: String) {
+        val updated = searchHistory().filterNot { it.equals(query.trim(), ignoreCase = true) }
+        prefs.edit().putString(KEY_SEARCH_HISTORY, stremioJson.encodeToString(updated)).apply()
+    }
+
+    fun clearSearchHistory() {
+        prefs.edit().remove(KEY_SEARCH_HISTORY).apply()
+    }
+
     var homeRowOrder: List<String>
         get() {
             val raw = prefs.getString(KEY_HOME_ROW_ORDER, null) ?: return emptyList()
@@ -394,6 +421,9 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_AUTO_FAILOVER = "auto_failover_enabled"
         const val KEY_AUDIO_ONLY_DRIVE_MODE = "audio_only_drive_mode_car"
         const val KEY_SKIP_INTRO_ENABLED = "skip_intro_enabled"
+        const val KEY_AUTO_SKIP_INTRO = "auto_skip_intro"
+        const val KEY_SEARCH_HISTORY = "search_history_json"
+        const val MAX_SEARCH_HISTORY = 12
         const val KEY_HOME_ROW_ORDER = "home_row_order_json"
         const val KEY_HIDDEN_HOME_ROWS = "hidden_home_rows"
         const val KEY_AUDIO_LANG = "preferred_audio_lang"

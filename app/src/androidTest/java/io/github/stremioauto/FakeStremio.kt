@@ -168,6 +168,44 @@ class FakeStremio : Closeable {
             }
         }
 
+        // HLS VOD test routes: /hls/master.m3u8, /hls/{720p,1080p}/index.m3u8, /hls/{720p,1080p}/seg*.aac
+        if (path == "/hls/master.m3u8") {
+            val body = """
+                #EXTM3U
+                #EXT-X-VERSION:3
+                #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720
+                720p/index.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080
+                1080p/index.m3u8
+            """.trimIndent() + "\n"
+            return MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                .setBody(body)
+        }
+        if (path == "/hls/1080p/index.m3u8" || path == "/hls/720p/index.m3u8") {
+            val body = """
+                #EXTM3U
+                #EXT-X-VERSION:3
+                #EXT-X-TARGETDURATION:4
+                #EXT-X-MEDIA-SEQUENCE:0
+                #EXTINF:3.13,
+                seg0.aac
+                #EXTINF:3.13,
+                seg1.aac
+                #EXTINF:3.13,
+                seg2.aac
+                #EXT-X-ENDLIST
+            """.trimIndent() + "\n"
+            return MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                .setBody(body)
+        }
+        if (path.startsWith("/hls/") && path.endsWith(".aac")) {
+            return serveAssetMedia("sample_hls.aac", method, request)
+        }
+
         // Media routes: /media/proxy/<file> and /media/<file>
         if (path.startsWith("/media/proxy/")) {
             val file = decodeSegment(path.removePrefix("/media/proxy/"))
@@ -904,6 +942,7 @@ class FakeStremio : Closeable {
         fileName.endsWith(".mkv", ignoreCase = true) -> "video/x-matroska"
         fileName.endsWith(".srt", ignoreCase = true) -> "application/x-subrip"
         fileName.endsWith(".vtt", ignoreCase = true) -> "text/vtt"
+        fileName.endsWith(".aac", ignoreCase = true) -> "audio/aac"
         else -> "application/octet-stream"
     }
 

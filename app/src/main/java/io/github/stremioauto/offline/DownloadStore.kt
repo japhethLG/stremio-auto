@@ -185,11 +185,19 @@ class DownloadStore(
     fun usedSpaceBytes(): Long = synchronized(lock) {
         var total = 0L
         for (rec in records.values) {
-            val mediaFile = rec.mediaPath?.let { File(it) }
-            if (mediaFile != null && mediaFile.isFile) {
-                total += mediaFile.length()
+            if (rec.sourceKind == DownloadSourceKind.HLS) {
+                val hlsRoot = rec.mediaPath?.let { File(it).parentFile }
+                    ?.takeIf { it.isDirectory }
+                    ?: File(rootDir, "${rec.id}/hls")
+                val diskBytes = HlsOfflineStore.sumDirectoryBytes(hlsRoot)
+                total += maxOf(diskBytes, rec.bytesDownloaded.coerceAtLeast(0L))
             } else {
-                total += rec.bytesDownloaded.coerceAtLeast(0L)
+                val mediaFile = rec.mediaPath?.let { File(it) }
+                if (mediaFile != null && mediaFile.isFile) {
+                    total += mediaFile.length()
+                } else {
+                    total += rec.bytesDownloaded.coerceAtLeast(0L)
+                }
             }
         }
         total

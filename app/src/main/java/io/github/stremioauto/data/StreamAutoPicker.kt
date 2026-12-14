@@ -37,7 +37,8 @@ object StreamAutoPicker {
                 if (stream.url.isNullOrBlank() && stream.infoHash.isNullOrBlank()) continue
                 if (downloadableOnly) {
                     val u = stream.url?.lowercase().orEmpty()
-                    if (u.contains(".m3u8") || u.contains("/hls/")) continue
+                    val isHttp = u.startsWith("http://") || u.startsWith("https://")
+                    if (!isHttp && stream.infoHash.isNullOrBlank()) continue
                 }
                 val parsed = StreamBadgeParser.parseCard(stream, addonName, serverReachable)
                 if (parsed.isOfflineTorrent) continue

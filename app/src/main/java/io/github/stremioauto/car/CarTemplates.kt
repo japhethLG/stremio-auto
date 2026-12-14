@@ -3,6 +3,7 @@ package io.github.stremioauto.car
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Row
@@ -20,10 +21,27 @@ class CarSearchScreen(
     ctx: CarContext,
     private val onSubmit: (String) -> Unit,
 ) : Screen(ctx) {
+    private var currentText: String = ""
+
     override fun onGetTemplate(): Template {
-        return SearchTemplate.Builder(
+        val settings = AppGraph.get(carContext).settings
+        val allHistory = settings.searchHistory()
+        val matching = if (currentText.isBlank()) {
+            allHistory
+        } else {
+            allHistory.filter { it.contains(currentText, ignoreCase = true) }
+        }.take(6)
+
+        val builder = SearchTemplate.Builder(
             object : SearchTemplate.SearchCallback {
-                override fun onSearchTextChanged(searchText: String) {}
+                override fun onSearchTextChanged(searchText: String) {
+                    val trimmed = searchText.trim()
+                    if (trimmed != currentText) {
+                        currentText = trimmed
+                        invalidate()
+                    }
+                }
+
                 override fun onSearchSubmitted(searchText: String) {
                     val q = searchText.trim()
                     if (q.isNotEmpty()) {
@@ -36,7 +54,39 @@ class CarSearchScreen(
             .setHeaderAction(Action.BACK)
             .setSearchHint(carContext.getString(R.string.search_hint))
             .setShowKeyboardByDefault(true)
-            .build()
+
+        if (matching.isNotEmpty()) {
+            val list = ItemList.Builder().setNoItemsMessage("No recent searches")
+            matching.forEach { q ->
+                list.addItem(
+                    Row.Builder()
+                        .setTitle(q)
+                        .addText("Recent search")
+                        .setOnClickListener {
+                            screenManager.pop()
+                            onSubmit(q)
+                        }
+                        .build(),
+                )
+            }
+            builder.setItemList(list.build())
+        }
+        if (allHistory.isNotEmpty()) {
+            builder.setActionStrip(
+                ActionStrip.Builder()
+                    .addAction(
+                        Action.Builder()
+                            .setTitle("Clear")
+                            .setOnClickListener {
+                                settings.clearSearchHistory()
+                                invalidate()
+                            }
+                            .build(),
+                    )
+                    .build(),
+            )
+        }
+        return builder.build()
     }
 }
 
@@ -113,6 +163,30 @@ class CarSettingsScreen(
                         settings.keepPlayingInBackground = on
                         onChanged()
                     }.setChecked(settings.keepPlayingInBackground).build(),
+                )
+                .build(),
+        )
+
+        list.addItem(
+            Row.Builder()
+                .setTitle("Audio-only drive mode")
+                .setToggle(
+                    Toggle.Builder { on ->
+                        settings.audioOnlyDriveModeInCar = on
+                        onChanged()
+                    }.setChecked(settings.audioOnlyDriveModeInCar).build(),
+                )
+                .build(),
+        )
+
+        list.addItem(
+            Row.Builder()
+                .setTitle("Auto-skip intro")
+                .setToggle(
+                    Toggle.Builder { on ->
+                        settings.autoSkipIntro = on
+                        onChanged()
+                    }.setChecked(settings.autoSkipIntro).build(),
                 )
                 .build(),
         )

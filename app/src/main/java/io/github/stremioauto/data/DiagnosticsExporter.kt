@@ -41,10 +41,10 @@ object DiagnosticsExporter {
         sb.appendLine("Aspect: ${s.aspect.key}, AudioLang: ${s.preferredAudioLang}, SubLang: ${s.preferredSubtitleLang}")
         sb.appendLine("SubStyle: size=${s.subtitleSize.key}, color=${s.subtitleColor.key}, bg=${s.subtitleBgOpacity.key}, edge=${s.subtitleEdge.key}")
         sb.appendLine("AutoPick: enabled=${s.autoPickStreamEnabled}, maxRes=${s.autoPickMaxResolution}, maxSizeGb=${s.autoPickMaxSizeGb}, preferDebrid=${s.autoPickPreferDebrid}, minSeeds=${s.autoPickMinSeeders}")
-        sb.appendLine("Playback: autoFailover=${s.autoFailoverEnabled}, audioOnlyCar=${s.audioOnlyDriveModeInCar}, skipIntro=${s.skipIntroEnabled}, autoplayNext=${s.autoplayNext}, limitCar720p=${s.limitCarVideo720p}")
+        sb.appendLine("Playback: autoFailover=${s.autoFailoverEnabled}, audioOnlyCar=${s.audioOnlyDriveModeInCar}, skipIntro=${s.skipIntroEnabled}, autoSkipIntro=${s.autoSkipIntro}, autoplayNext=${s.autoplayNext}, limitCar720p=${s.limitCarVideo720p}")
         sb.appendLine("Torrent: windowed=${s.torrentWindowedStreaming}")
         sb.appendLine("Offline: wifiOnly=${s.downloadWifiOnly}, pauseWhileStreaming=${s.pauseDownloadsWhileStreaming}, thermal=${s.downloadThermalProtection}, autoDeleteWatched=${s.autoDeleteWatchedDownloads}, storageLimit=${formatBytesShort(s.downloadStorageLimitBytes)}")
-        sb.appendLine("HomeRows: hidden=${s.hiddenHomeRows.size}, customOrder=${s.homeRowOrder.size}")
+        sb.appendLine("HomeRows: hidden=${s.hiddenHomeRows.size}, customOrder=${s.homeRowOrder.size}, searchHistory=${s.searchHistory().size}")
         sb.appendLine()
 
         sb.appendLine("--- Built-in Streaming Server ---")

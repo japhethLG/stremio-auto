@@ -21,6 +21,7 @@ enum class DownloadStatus {
 enum class DownloadSourceKind {
     TORRENT,
     HTTP,
+    HLS,
 }
 
 @Serializable
@@ -83,11 +84,13 @@ data class DownloadRecord(
         get() = status == DownloadStatus.COMPLETED
 
     val isPlayablePartial: Boolean
-        get() = status == DownloadStatus.DOWNLOADING ||
-            status == DownloadStatus.PAUSED ||
-            status == DownloadStatus.WAITING_FOR_WIFI ||
-            status == DownloadStatus.STALLED ||
-            status == DownloadStatus.QUEUED
+        get() = sourceKind != DownloadSourceKind.HLS && (
+            status == DownloadStatus.DOWNLOADING ||
+                status == DownloadStatus.PAUSED ||
+                status == DownloadStatus.WAITING_FOR_WIFI ||
+                status == DownloadStatus.STALLED ||
+                status == DownloadStatus.QUEUED
+            )
 
     fun toPlayRequest(startPositionMs: Long = 0L): PlayRequest = PlayRequest(
         metaId = metaId,

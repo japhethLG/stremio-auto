@@ -69,6 +69,8 @@ class MainActivity : Activity() {
     private lateinit var targetCarIcon: ImageView
     private lateinit var targetCarLabel: TextView
     private lateinit var bannersContainer: LinearLayout
+    private lateinit var searchHistoryPanel: LinearLayout
+    private lateinit var searchHistoryList: LinearLayout
     private lateinit var bottomNav: LinearLayout
     private lateinit var navigator: Navigator
     private lateinit var remoteBar: RemoteBar
@@ -132,8 +134,15 @@ class MainActivity : Activity() {
                         clearBtn.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                         searchBtn.visibility = if (s.isNullOrEmpty()) View.VISIBLE else View.GONE
                     }
+                    if (hasFocus()) refreshSearchHistoryPanel()
                 }
             })
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) refreshSearchHistoryPanel() else hideSearchHistoryPanel()
+            }
+            setOnClickListener {
+                refreshSearchHistoryPanel()
+            }
         }
         clearBtn = ImageButton(this).apply {
             tag = "phone:search_clear"
@@ -189,6 +198,48 @@ class MainActivity : Activity() {
             addView(targetBtn, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) })
         }
         root.addView(topBar)
+
+        searchHistoryList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        searchHistoryPanel = LinearLayout(this).apply {
+            tag = "phone:search_history"
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(UiColors.SURFACE, 14, this@MainActivity, strokeColor = UiColors.DIVIDER, strokeDp = 1)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            visibility = View.GONE
+            val hdr = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(2), dp(2), dp(6))
+                addView(TextView(this@MainActivity).apply {
+                    text = "RECENT SEARCHES"
+                    setTextColor(UiColors.TEXT_MUTED)
+                    textSize = 11.5f
+                    weight(700)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(this@MainActivity).apply {
+                    tag = "search_history:clear"
+                    text = "Clear"
+                    contentDescription = "Clear search history"
+                    setTextColor(UiColors.ACCENT_LIGHT)
+                    textSize = 12.5f
+                    weight(700)
+                    setPadding(dp(8), dp(4), dp(4), dp(4))
+                    setOnClickListener {
+                        app.settings.clearSearchHistory()
+                        hideSearchHistoryPanel()
+                    }
+                })
+            }
+            addView(hdr)
+            addView(searchHistoryList)
+        }
+        root.addView(searchHistoryPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+            bottomMargin = dp(6)
+        })
 
         bannersContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(bannersContainer)
@@ -281,6 +332,8 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(tab: BrowseTab) {
+        hideSearchHistoryPanel()
+        searchInput.clearFocus()
         navigator.openTab(tab)
         updateChrome()
     }
@@ -292,6 +345,7 @@ class MainActivity : Activity() {
         val onSearch = cur is SearchResultsPage
 
         topBar.visibility = if (fullScreen) View.GONE else View.VISIBLE
+        if (fullScreen) hideSearchHistoryPanel()
         bottomNav.visibility = if (fullScreen) View.GONE else View.VISIBLE
         if (onSearch) {
             val q = (cur as SearchResultsPage).query
@@ -457,9 +511,87 @@ class MainActivity : Activity() {
         remoteBar.refreshNow()
     }
 
+    private fun refreshSearchHistoryPanel() {
+        if (!::searchHistoryPanel.isInitialized || !::searchHistoryList.isInitialized) return
+        if (::topBar.isInitialized && topBar.visibility != View.VISIBLE) {
+            searchHistoryPanel.visibility = View.GONE
+            return
+        }
+        val filter = searchInput.text?.toString()?.trim().orEmpty()
+        val all = app.settings.searchHistory()
+        val matching = if (filter.isEmpty()) {
+            all
+        } else {
+            all.filter { it.contains(filter, ignoreCase = true) }
+        }.take(6)
+
+        searchHistoryList.removeAllViews()
+        if (matching.isEmpty()) {
+            searchHistoryPanel.visibility = View.GONE
+            return
+        }
+        matching.forEachIndexed { idx, query ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(42)
+                setPadding(dp(4), dp(2), dp(2), dp(2))
+
+                val queryHit = LinearLayout(this@MainActivity).apply {
+                    tag = "search_history:item:$idx"
+                    contentDescription = "Search $query"
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = pressableBg(roundedBg(Color.TRANSPARENT, 10, this@MainActivity), 10, this@MainActivity)
+                    setPadding(dp(4), dp(6), dp(8), dp(6))
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(R.drawable.ic_history)
+                        setColorFilter(UiColors.TEXT_MUTED)
+                    }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
+                    addView(TextView(this@MainActivity).apply {
+                        text = query
+                        setTextColor(UiColors.TEXT_PRIMARY)
+                        textSize = 14.5f
+                        weight(500)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    setOnClickListener {
+                        searchInput.setText(query)
+                        searchInput.setSelection(query.length)
+                        submitSearch()
+                    }
+                }
+                addView(queryHit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+                addView(ImageButton(this@MainActivity).apply {
+                    tag = "search_history:remove:$idx"
+                    contentDescription = "Remove $query"
+                    setImageResource(R.drawable.ic_close)
+                    setColorFilter(UiColors.TEXT_MUTED)
+                    setBackgroundColor(Color.TRANSPARENT)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    setOnClickListener {
+                        app.settings.removeSearchHistory(query)
+                        refreshSearchHistoryPanel()
+                    }
+                }, LinearLayout.LayoutParams(dp(34), dp(34)))
+            }
+            searchHistoryList.addView(row)
+        }
+        searchHistoryPanel.visibility = View.VISIBLE
+    }
+
+    private fun hideSearchHistoryPanel() {
+        if (::searchHistoryPanel.isInitialized) {
+            searchHistoryPanel.visibility = View.GONE
+        }
+    }
+
     private fun submitSearch() {
         val q = searchInput.text.toString().trim()
         if (q.isEmpty()) return
+        hideSearchHistoryPanel()
         searchInput.clearFocus()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(searchInput.windowToken, 0)
         val addonUrl = AddonClient.parseSearchBarAddonUrl(q)
@@ -657,6 +789,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (::searchHistoryPanel.isInitialized && searchHistoryPanel.visibility == View.VISIBLE) {
+            hideSearchHistoryPanel()
+            searchInput.clearFocus()
+            return
+        }
         if (!navigator.pop()) {
             if (navigator.currentTab != BrowseTab.HOME) {
                 selectTab(BrowseTab.HOME)
