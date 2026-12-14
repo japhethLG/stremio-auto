@@ -17,6 +17,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -39,9 +40,15 @@ import io.github.stremioauto.offline.DownloadStartResult
 import io.github.stremioauto.offline.DownloadStatus
 import io.github.stremioauto.offline.HttpProgressiveDataSource
 import io.github.stremioauto.offline.OfflineDownloadManager
+import io.github.stremioauto.offline.OfflineSubtitle
 import io.github.stremioauto.offline.PromotableHttpDataSource
 import io.github.stremioauto.offline.PromotableHttpSession
 import io.github.stremioauto.server.BuiltInServerController
+import io.github.stremioauto.server.SubtitlesConverter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 
 data class TrackChoice(
@@ -178,10 +185,21 @@ class CarPlayer(
         private set
     @Volatile var activeDownloadId: String? = null
         private set
+    @Volatile var isAudioOnlyMode: Boolean = false
+        private set
+    @Volatile var subtitleDelayMs: Long = 0L
+        private set
     @Volatile private var lastKnownBufferedAheadMs: Long = 0L
     @Volatile private var lastKnownPlaying: Boolean = false
     private var promotableHttpSession: PromotableHttpSession? = null
     private var lastExternalSubtitles: List<SubtitleItem> = emptyList()
+    private var lastOfflineSubtitles: List<OfflineSubtitle> = emptyList()
+    private var lastDataSourceFactory: DataSource.Factory? = null
+    private var lastMediaUri: Uri? = null
+    private var lastMimeTypeHint: String? = null
+
+    val hasAdjustableSubtitles: Boolean
+        get() = lastExternalSubtitles.isNotEmpty() || lastOfflineSubtitles.isNotEmpty()
 
     val isPlaying: Boolean get() = exoPlayer.isPlaying
     val playbackState: Int get() = exoPlayer.playbackState
@@ -317,6 +335,89 @@ class CarPlayer(
         }
     }
 
+    /** Toggles Audio-Only Drive Mode (disables video decoding cleanly to save heat & distraction). */
+    fun setAudioOnlyMode(enabled: Boolean) {
+        if (isAudioOnlyMode == enabled) return
+        isAudioOnlyMode = enabled
+        setVideoDecodingEnabled(!enabled)
+        listeners.toList().forEach { it.onStateChanged(exoPlayer.playbackState, exoPlayer.isPlaying) }
+    }
+
+    /**
+     * Shifts external/offline subtitle cues by [offsetMs] (clamped to ±10s) using [SubtitlesConverter],
+     * writing shifted `.vtt` files locally and seamlessly reloading the active media source at the
+     * exact current playback position.
+     */
+    suspend fun applySubtitleDelay(offsetMs: Long, http: OkHttpClient): Boolean {
+        val clamped = offsetMs.coerceIn(-10_000L, 10_000L)
+        val req = currentRequest ?: return false
+        val dsFactory = lastDataSourceFactory ?: return false
+        val mediaUri = lastMediaUri ?: return false
+        if (!hasAdjustableSubtitles) {
+            subtitleDelayMs = clamped
+            return false
+        }
+        val shiftedConfigs = withContext(Dispatchers.IO) {
+            val outDir = File(appContext.cacheDir, "shifted_subs").apply { mkdirs() }
+            outDir.listFiles()?.forEach { runCatching { it.delete() } }
+            val result = mutableListOf<MediaItem.SubtitleConfiguration>()
+            var idx = 0
+            if (lastOfflineSubtitles.isNotEmpty()) {
+                for (sub in lastOfflineSubtitles) {
+                    val f = File(sub.localPath)
+                    if (!f.isFile) continue
+                    val raw = runCatching { f.readText() }.getOrNull() ?: continue
+                    val vtt = SubtitlesConverter.convert(raw, toVtt = true, offsetMs = clamped) ?: continue
+                    val dest = File(outDir, "sub_${idx++}.vtt")
+                    dest.writeText(vtt)
+                    result.add(
+                        MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(dest))
+                            .setMimeType(MimeTypes.TEXT_VTT)
+                            .setLanguage(sub.lang.ifBlank { "und" })
+                            .setLabel(sub.label)
+                            .build(),
+                    )
+                }
+            } else {
+                for (sub in lastExternalSubtitles.take(5)) {
+                    val raw = runCatching {
+                        http.newCall(Request.Builder().url(sub.url).get().build()).execute().use { resp ->
+                            if (!resp.isSuccessful) null else resp.body?.string()
+                        }
+                    }.getOrNull() ?: continue
+                    val vtt = SubtitlesConverter.convert(raw, toVtt = true, offsetMs = clamped) ?: continue
+                    val dest = File(outDir, "sub_${idx++}.vtt")
+                    dest.writeText(vtt)
+                    val lang = sub.lang.ifBlank { "und" }
+                    val label = if (sub.addonName.isNotBlank()) "$lang (${sub.addonName})" else lang
+                    result.add(
+                        MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(dest))
+                            .setMimeType(MimeTypes.TEXT_VTT)
+                            .setLanguage(lang)
+                            .setLabel(label)
+                            .build(),
+                    )
+                }
+            }
+            result
+        }
+        if (shiftedConfigs.isEmpty()) return false
+        return withContext(Dispatchers.Main) {
+            if (currentRequest?.videoId != req.videoId) return@withContext false
+            subtitleDelayMs = clamped
+            val resumePos = positionMs
+            val wasPlaying = exoPlayer.playWhenReady
+            val itemBuilder = MediaItem.Builder().setUri(mediaUri).setSubtitleConfigurations(shiftedConfigs)
+            if (!lastMimeTypeHint.isNullOrBlank()) itemBuilder.setMimeType(lastMimeTypeHint)
+            val mediaSourceFactory = DefaultMediaSourceFactory(appContext).setDataSourceFactory(dsFactory)
+            val mediaSource = mediaSourceFactory.createMediaSource(itemBuilder.build())
+            exoPlayer.setMediaSource(mediaSource, resumePos)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = wasPlaying
+            true
+        }
+    }
+
     fun setCarDisplaySize(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
         carMaxWidth = width
@@ -347,11 +448,19 @@ class CarPlayer(
         serverUrl: String = settings.testServerUrlOverride.orEmpty(),
     ) {
         detachPromotableSession()
+        val prevVideoId = currentRequest?.videoId
         currentRequest = request
         lastError = null
         isPlayingOffline = false
         activeDownloadId = null
+        if (prevVideoId != request.videoId) {
+            subtitleDelayMs = 0L
+        }
         lastExternalSubtitles = externalSubtitles
+        lastOfflineSubtitles = emptyList()
+        lastDataSourceFactory = null
+        lastMediaUri = null
+        lastMimeTypeHint = null
         lastKnownBufferedAheadMs = 0L
         lastKnownPlaying = false
 
@@ -366,10 +475,16 @@ class CarPlayer(
             currentPlayable = Playable(url = fileUri.toString(), headers = emptyMap(), mimeTypeHint = null, needsServer = false)
             applyLanguagePreferences()
             applyVideoCap()
+            setVideoDecodingEnabled(!isAudioOnlyMode)
             mainHandler.removeCallbacks(idlePauseRunnable)
 
+            val localDsFactory = DefaultDataSource.Factory(appContext)
+            lastDataSourceFactory = localDsFactory
+            lastMediaUri = fileUri
+            lastMimeTypeHint = null
+            lastOfflineSubtitles = offlineRecord.subtitles
             val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
-                .setDataSourceFactory(DefaultDataSource.Factory(appContext))
+                .setDataSourceFactory(localDsFactory)
             val itemBuilder = MediaItem.Builder().setUri(fileUri)
             val localSubs = offlineRecord.subtitles.mapNotNull { sub ->
                 val f = File(sub.localPath)
@@ -404,6 +519,7 @@ class CarPlayer(
         currentPlayable = playable
         applyLanguagePreferences()
         applyVideoCap()
+        setVideoDecodingEnabled(!isAudioOnlyMode)
         if (playable.needsServer && settings.testServerUrlOverride == null) {
             stream.infoHash?.takeIf { it.isNotBlank() }?.let { BuiltInServerController.onPlaybackStarted(it) }
         }
@@ -457,10 +573,18 @@ class CarPlayer(
             }
         }
 
+        val mediaUri = Uri.parse(playable.url)
+        lastDataSourceFactory = dataSourceFactory
+        lastMediaUri = mediaUri
+        lastMimeTypeHint = playable.mimeTypeHint
+        if (externalSubtitles.isEmpty() && offlineRecord != null && offlineRecord.subtitles.isNotEmpty()) {
+            lastOfflineSubtitles = offlineRecord.subtitles
+        }
+
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
             .setDataSourceFactory(dataSourceFactory)
 
-        val itemBuilder = MediaItem.Builder().setUri(Uri.parse(playable.url))
+        val itemBuilder = MediaItem.Builder().setUri(mediaUri)
         if (!playable.mimeTypeHint.isNullOrBlank()) {
             itemBuilder.setMimeType(playable.mimeTypeHint)
         }

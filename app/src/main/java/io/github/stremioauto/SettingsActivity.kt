@@ -1,6 +1,8 @@
 package io.github.stremioauto
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -18,6 +20,14 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import io.github.stremioauto.data.AddonClient
+import io.github.stremioauto.data.CatalogRef
+import io.github.stremioauto.data.DiagnosticsExporter
+import io.github.stremioauto.data.SubtitleBgOpacity
+import io.github.stremioauto.data.SubtitleColor
+import io.github.stremioauto.data.SubtitleEdge
 import io.github.stremioauto.data.SubtitleSize
 import io.github.stremioauto.data.VideoAspect
 import io.github.stremioauto.offline.formatBytesShort
@@ -30,6 +40,7 @@ import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.pillBadge
 import io.github.stremioauto.ui.pressableBg
 import io.github.stremioauto.ui.roundedBg
+import io.github.stremioauto.ui.rowTitle
 import io.github.stremioauto.ui.sectionHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -277,6 +288,39 @@ class SettingsActivity : Activity() {
         playbackCard.addView(subSizeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(8)
         })
+
+        val subColorBtn = secondaryButton("Subtitle color: ${app.settings.subtitleColor.label}", "settings:sub_color") {}
+        subColorBtn.setOnClickListener {
+            val entries = SubtitleColor.entries
+            val next = entries[(entries.indexOf(app.settings.subtitleColor) + 1) % entries.size]
+            app.settings.subtitleColor = next
+            subColorBtn.text = "Subtitle color: ${next.label}"
+        }
+        playbackCard.addView(subColorBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+
+        val subBgBtn = secondaryButton("Subtitle background: ${app.settings.subtitleBgOpacity.label}", "settings:sub_bg") {}
+        subBgBtn.setOnClickListener {
+            val entries = SubtitleBgOpacity.entries
+            val next = entries[(entries.indexOf(app.settings.subtitleBgOpacity) + 1) % entries.size]
+            app.settings.subtitleBgOpacity = next
+            subBgBtn.text = "Subtitle background: ${next.label}"
+        }
+        playbackCard.addView(subBgBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+
+        val subEdgeBtn = secondaryButton("Subtitle edge: ${app.settings.subtitleEdge.label}", "settings:sub_edge") {}
+        subEdgeBtn.setOnClickListener {
+            val entries = SubtitleEdge.entries
+            val next = entries[(entries.indexOf(app.settings.subtitleEdge) + 1) % entries.size]
+            app.settings.subtitleEdge = next
+            subEdgeBtn.text = "Subtitle edge: ${next.label}"
+        }
+        playbackCard.addView(subEdgeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
         playbackCard.addView(cardDivider())
 
         playbackCard.addView(toggleRow("Autoplay next episode", "Automatically start the next episode after countdown", "settings:autoplay", app.settings.autoplayNext) {
@@ -294,7 +338,122 @@ class SettingsActivity : Activity() {
         playbackCard.addView(toggleRow("Limit car video to 720p", "Reduces decode heat and battery drain on car display", "settings:limit_720p", app.settings.limitCarVideo720p) {
             app.settings.limitCarVideo720p = it
         })
+        playbackCard.addView(cardDivider())
+        playbackCard.addView(
+            toggleRow(
+                title = "Audio-only drive mode in car",
+                subtitle = "Start Android Auto playback in distraction-free audio-only mode (saves heat & battery)",
+                tagName = "settings:audio_only_drive_mode",
+                checked = app.settings.audioOnlyDriveModeInCar,
+            ) { app.settings.audioOnlyDriveModeInCar = it },
+        )
+        playbackCard.addView(cardDivider())
+        playbackCard.addView(
+            toggleRow(
+                title = "Auto-failover backup streams",
+                subtitle = "Automatically switch to the next ranked stream if playback stalls or errors",
+                tagName = "settings:auto_failover",
+                checked = app.settings.autoFailoverEnabled,
+            ) { app.settings.autoFailoverEnabled = it },
+        )
+        playbackCard.addView(cardDivider())
+        playbackCard.addView(
+            toggleRow(
+                title = "Smart Skip Intro button",
+                subtitle = "Show IntroDB/AniSkip or +85s skip pill during episode openings",
+                tagName = "settings:skip_intro",
+                checked = app.settings.skipIntroEnabled,
+            ) { app.settings.skipIntroEnabled = it },
+        )
         body.addView(playbackCard)
+
+        // 4b. Auto-pick stream rules
+        body.addView(sectionTitle("Auto-pick streams", R.drawable.ic_play_arrow))
+        val autoPickCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = null
+            setPadding(dp(14), dp(8), dp(14), dp(12))
+        }
+        autoPickCard.addView(
+            toggleRow(
+                title = "Auto-pick best stream on episode tap",
+                subtitle = "Skip the stream picker and start the top-ranked stream immediately",
+                tagName = "settings:auto_pick_enabled",
+                checked = app.settings.autoPickStreamEnabled,
+            ) { app.settings.autoPickStreamEnabled = it },
+        )
+        autoPickCard.addView(cardDivider())
+        autoPickCard.addView(
+            toggleRow(
+                title = "Prefer Debrid & direct HTTP",
+                subtitle = "Rank instant Debrid and direct streams above P2P torrents",
+                tagName = "settings:auto_pick_debrid",
+                checked = app.settings.autoPickPreferDebrid,
+            ) { app.settings.autoPickPreferDebrid = it },
+        )
+        autoPickCard.addView(cardDivider())
+
+        val resOptions = listOf(0 to "Any (4K)", 1080 to "1080p", 720 to "720p")
+        fun resLabel(v: Int): String = resOptions.firstOrNull { it.first == v }?.second ?: "1080p"
+        val resBtn = secondaryButton("Max resolution: ${resLabel(app.settings.autoPickMaxResolution)}", "settings:auto_pick_res") {}
+        resBtn.setOnClickListener {
+            val idx = resOptions.indexOfFirst { it.first == app.settings.autoPickMaxResolution }.coerceAtLeast(0)
+            val next = resOptions[(idx + 1) % resOptions.size]
+            app.settings.autoPickMaxResolution = next.first
+            resBtn.text = "Max resolution: ${next.second}"
+        }
+        autoPickCard.addView(resBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(8)
+        })
+
+        val sizeOptions = listOf(0 to "Any", 2 to "2 GB", 5 to "5 GB", 10 to "10 GB", 20 to "20 GB")
+        fun sizeLabel(v: Int): String = sizeOptions.firstOrNull { it.first == v }?.second ?: "Any"
+        val sizeBtn = secondaryButton("Max file size: ${sizeLabel(app.settings.autoPickMaxSizeGb)}", "settings:auto_pick_size") {}
+        sizeBtn.setOnClickListener {
+            val idx = sizeOptions.indexOfFirst { it.first == app.settings.autoPickMaxSizeGb }.coerceAtLeast(0)
+            val next = sizeOptions[(idx + 1) % sizeOptions.size]
+            app.settings.autoPickMaxSizeGb = next.first
+            sizeBtn.text = "Max file size: ${next.second}"
+        }
+        autoPickCard.addView(sizeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+
+        val seedOptions = listOf(0 to "Any", 5 to "5+", 15 to "15+", 30 to "30+")
+        fun seedLabel(v: Int): String = seedOptions.firstOrNull { it.first == v }?.second ?: "5+"
+        val seedBtn = secondaryButton("Min P2P seeders: ${seedLabel(app.settings.autoPickMinSeeders)}", "settings:auto_pick_seeders") {}
+        seedBtn.setOnClickListener {
+            val idx = seedOptions.indexOfFirst { it.first == app.settings.autoPickMinSeeders }.coerceAtLeast(0)
+            val next = seedOptions[(idx + 1) % seedOptions.size]
+            app.settings.autoPickMinSeeders = next.first
+            seedBtn.text = "Min P2P seeders: ${next.second}"
+        }
+        autoPickCard.addView(seedBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        body.addView(autoPickCard)
+
+        // 4c. Home & diagnostics
+        body.addView(sectionTitle("Home & diagnostics", R.drawable.ic_share))
+        val toolsCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = null
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        toolsCard.addView(
+            secondaryButton("Customize Home rows", "settings:customize_home") {
+                openCustomizeHomeRowsDialog()
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            },
+        )
+        toolsCard.addView(
+            secondaryButton("Export diagnostics report", "settings:export_diag") {
+                exportDiagnosticsReport()
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+        )
+        body.addView(toolsCard)
 
         // 5. Updates
         body.addView(sectionTitle("Updates", R.drawable.ic_check_circle))
@@ -483,6 +642,134 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
             )
             accountSection.addView(errTv)
+        }
+    }
+
+    private fun openCustomizeHomeRowsDialog() {
+        scope.launch {
+            val allRefs = try {
+                AddonClient.boardCatalogs(app.repository.addons()).filter { !it.catalog.hasRequiredExtras() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (allRefs.isEmpty()) {
+                Toast.makeText(this@SettingsActivity, "No Home catalog rows found", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val savedOrder = app.settings.homeRowOrder
+            val rank = savedOrder.withIndex().associate { (i, key) -> key to i }
+            val ordered = allRefs.withIndex()
+                .sortedWith(compareBy<IndexedValue<CatalogRef>>({ rank[it.value.key] ?: Int.MAX_VALUE }, { it.index }))
+                .map { it.value }
+                .toMutableList()
+            val hidden = app.settings.hiddenHomeRows.toMutableSet()
+
+            val container = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            fun rebuildList() {
+                container.removeAllViews()
+                ordered.forEachIndexed { index, ref ->
+                    val isHidden = ref.key in hidden
+                    val row = LinearLayout(this@SettingsActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(6), 0, dp(6))
+                        addView(TextView(this@SettingsActivity).apply {
+                            text = rowTitle(ref)
+                            setTextColor(if (isHidden) UiColors.TEXT_MUTED else UiColors.TEXT_PRIMARY)
+                            textSize = 14f
+                            weight(if (isHidden) 400 else 600)
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+                        fun miniBtn(label: String, enabled: Boolean = true, onClick: () -> Unit): TextView =
+                            TextView(this@SettingsActivity).apply {
+                                text = label
+                                setTextColor(if (enabled) UiColors.TEXT_PRIMARY else UiColors.TEXT_MUTED)
+                                textSize = 12.5f
+                                weight(700)
+                                gravity = Gravity.CENTER
+                                background = roundedBg(UiColors.SURFACE_ELEVATED, 8, this@SettingsActivity)
+                                setPadding(dp(9), dp(5), dp(9), dp(5))
+                                isEnabled = enabled
+                                alpha = if (enabled) 1f else 0.4f
+                                setOnClickListener { onClick() }
+                            }
+
+                        addView(miniBtn(if (isHidden) "Hidden" else "Shown") {
+                            if (ref.key in hidden) hidden.remove(ref.key) else hidden.add(ref.key)
+                            rebuildList()
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            marginStart = dp(6)
+                        })
+                        addView(miniBtn("▲", enabled = index > 0) {
+                            val item = ordered.removeAt(index)
+                            ordered.add(index - 1, item)
+                            rebuildList()
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            marginStart = dp(4)
+                        })
+                        addView(miniBtn("▼", enabled = index < ordered.lastIndex) {
+                            val item = ordered.removeAt(index)
+                            ordered.add(index + 1, item)
+                            rebuildList()
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            marginStart = dp(4)
+                        })
+                    }
+                    container.addView(row)
+                }
+            }
+            rebuildList()
+
+            val scroll = ScrollView(this@SettingsActivity).apply {
+                addView(container)
+            }
+            AlertDialog.Builder(this@SettingsActivity)
+                .setTitle("Customize Home rows")
+                .setView(scroll)
+                .setPositiveButton("Save") { _, _ ->
+                    app.settings.homeRowOrder = ordered.map { it.key }
+                    app.settings.hiddenHomeRows = hidden
+                    Toast.makeText(this@SettingsActivity, "Home rows updated", Toast.LENGTH_SHORT).show()
+                }
+                .setNeutralButton("Reset") { _, _ ->
+                    app.settings.resetHomeRowPreferences()
+                    Toast.makeText(this@SettingsActivity, "Home rows reset", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private fun exportDiagnosticsReport() {
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    DiagnosticsExporter.writeReportFile(this@SettingsActivity, app)
+                }
+                val uri = FileProvider.getUriForFile(
+                    this@SettingsActivity,
+                    "${BuildConfig.APPLICATION_ID}.updates",
+                    file,
+                )
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Stremio Auto Diagnostics (${BuildConfig.VERSION_NAME})")
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(share, "Share diagnostics report"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Toast.makeText(this@SettingsActivity, "Export failed: ${t.message}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

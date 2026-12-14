@@ -20,6 +20,7 @@ import io.github.stremioauto.data.MetaDetail
 import io.github.stremioauto.data.ParsedStreamCard
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.SeriesVideoRef
+import io.github.stremioauto.data.StreamAutoPicker
 import io.github.stremioauto.data.StreamBadgeParser
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamSortMode
@@ -308,6 +309,16 @@ class StreamsSection(
         } else {
             emptyList()
         }
+        val fallbacks = if (!entry.parsed.isOfflineTorrent && loadedGroups.isNotEmpty()) {
+            val ranked = StreamAutoPicker.rank(
+                groups = loadedGroups,
+                prefs = navigator.app.settings.autoPickPrefs(),
+                serverReachable = serverReachable,
+            )
+            StreamAutoPicker.buildFallbackRefs(ranked, chosenStreamJson = raw, maxCount = 4)
+        } else {
+            emptyList()
+        }
         return PlayRequest(
             metaId = meta.id,
             type = meta.type,
@@ -320,7 +331,49 @@ class StreamsSection(
             addonId = entry.addonId,
             startPositionMs = startPositionMs,
             seriesVideos = seriesVideos,
+            fallbackStreams = fallbacks,
         )
+    }
+
+    /** Plays an offline completed copy or the highest-ranked loaded stream immediately. Returns false if streams aren't loaded yet. */
+    fun playBestLoadedIfReady(): Boolean {
+        val offline = downloads.findCompleted(videoId)
+        if (offline != null) {
+            pickOffline(offline)
+            return true
+        }
+        if (loadedGroups.isEmpty()) return false
+        val ranked = StreamAutoPicker.rank(
+            groups = loadedGroups,
+            prefs = navigator.app.settings.autoPickPrefs(),
+            serverReachable = serverReachable,
+        )
+        val best = ranked.firstOrNull() ?: return false
+        val raw = best.stream.rawJsonString()
+        val resumeMs = repo.progress.resumePositionMs(videoId, raw)
+        val seriesVideos = if (meta.videos.isNotEmpty()) {
+            meta.orderedVideos().map { SeriesVideoRef(it.id, it.fullLabel()) }
+        } else {
+            emptyList()
+        }
+        val fallbacks = StreamAutoPicker.buildFallbackRefs(ranked, chosenStreamJson = raw, maxCount = 4)
+        config.onStream(
+            PlayRequest(
+                metaId = meta.id,
+                type = meta.type,
+                videoId = videoId,
+                name = meta.name.ifBlank { meta.id },
+                poster = meta.poster,
+                episodeLabel = episodeLabel,
+                streamJson = raw,
+                addonName = best.addonName,
+                addonId = best.addonId,
+                startPositionMs = resumeMs,
+                seriesVideos = seriesVideos,
+                fallbackStreams = fallbacks,
+            ),
+        )
+        return true
     }
 
     private fun pick(entry: Row.Entry) {

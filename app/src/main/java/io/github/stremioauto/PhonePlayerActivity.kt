@@ -2,17 +2,36 @@ package io.github.stremioauto
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings as AndroidSettings
+import android.util.Rational
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -23,6 +42,13 @@ import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.Settings
 import io.github.stremioauto.player.CarPlayer
 import io.github.stremioauto.player.SessionBridge
+import io.github.stremioauto.ui.UiColors
+import io.github.stremioauto.ui.dp
+import io.github.stremioauto.ui.pressableBg
+import io.github.stremioauto.ui.roundedBg
+import io.github.stremioauto.ui.weight
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Full-screen landscape phone video player reusing CarPlayer, SessionBridge, and PlayerPage,
@@ -39,6 +65,29 @@ class PhonePlayerActivity : Activity() {
 
     private var tornDown = false
     private var showOverlayOnResume = false
+    private var pipReceiverRegistered = false
+
+    internal var touchLocked = false
+        private set
+    private lateinit var unlockBtn: LinearLayout
+    private lateinit var gestureHudTv: TextView
+    private val hideUnlockBtn = Runnable {
+        if (::unlockBtn.isInitialized) unlockBtn.visibility = View.GONE
+    }
+    private val hideGestureHud = Runnable {
+        if (::gestureHudTv.isInitialized) gestureHudTv.visibility = View.GONE
+    }
+
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_PIP_TOGGLE && !tornDown && ::player.isInitialized) {
+                player.toggle()
+                updatePipParams()
+            }
+        }
+    }
+
+    private enum class SwipeGestureMode { NONE, BRIGHTNESS, VOLUME }
 
     private val carStateListener: () -> Unit = {
         if (!tornDown && ::playerPage.isInitialized) {
@@ -48,7 +97,12 @@ class PhonePlayerActivity : Activity() {
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            Settings.KEY_ASPECT, Settings.KEY_SUBTITLE_SIZE -> ui.post {
+            Settings.KEY_ASPECT,
+            Settings.KEY_SUBTITLE_SIZE,
+            Settings.KEY_SUBTITLE_COLOR,
+            Settings.KEY_SUBTITLE_BG,
+            Settings.KEY_SUBTITLE_EDGE,
+            -> ui.post {
                 if (!tornDown && ::playerPage.isInitialized) playerPage.applyVisualSettings()
             }
             Settings.KEY_AUDIO_LANG, Settings.KEY_SUBTITLE_LANG -> ui.post {
@@ -129,7 +183,10 @@ class PhonePlayerActivity : Activity() {
             onPlayStarted = { started -> sessionBridge.publishRequest(started) },
             onExitToStreams = { finishCleanly() },
             onExitToDetail = { finishCleanly() },
-            onStateForTemplatesChanged = { updateKeepScreenOn() },
+            onStateForTemplatesChanged = {
+                updateKeepScreenOn()
+                updatePipParams()
+            },
             onChooseStreams = {
                 CarLink.pendingOpenDetail = player.currentRequest ?: initialRequest
                 finishCleanly()
@@ -137,9 +194,60 @@ class PhonePlayerActivity : Activity() {
             onSwitchTarget = { handoffToCar() },
             switchTargetIconRes = R.drawable.ic_directions_car,
             switchTargetLabel = getString(R.string.switch_to_auto),
+            isCarPlayer = false,
+            onEnterPip = { enterPipNow() },
+            onToggleTouchLock = { setTouchLocked(true) },
         )
         playerPage.overlay.setOnClickListener { playerPage.toggleOverlay() }
         playerPage.setSwitchTargetVisible(CarLink.isCarConnected)
+
+        // Touch-lock floating unlock pill + brightness/volume gesture HUD
+        unlockBtn = LinearLayout(this).apply {
+            tag = "player:unlock_btn"
+            contentDescription = "Unlock screen"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = pressableBg(
+                roundedBg(0xE81C1834.toInt(), 22, this@PhonePlayerActivity, strokeColor = UiColors.ACCENT_LIGHT, strokeDp = 1),
+                22,
+                this@PhonePlayerActivity,
+            )
+            setPadding(dp(16), dp(10), dp(18), dp(10))
+            addView(ImageView(this@PhonePlayerActivity).apply {
+                setImageResource(R.drawable.ic_lock_open)
+                setColorFilter(UiColors.ACCENT_LIGHT)
+            }, LinearLayout.LayoutParams(dp(20), dp(20)))
+            addView(TextView(this@PhonePlayerActivity).apply {
+                text = "Unlock"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                weight(700)
+                setPadding(dp(8), 0, 0, 0)
+            })
+            visibility = View.GONE
+            setOnClickListener { setTouchLocked(false) }
+        }
+        gestureHudTv = TextView(this).apply {
+            tag = "player:gesture_hud"
+            isClickable = false
+            isFocusable = false
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            weight(700)
+            background = roundedBg(0xE6141126.toInt(), 20, this@PhonePlayerActivity, strokeColor = UiColors.ACCENT_LIGHT, strokeDp = 1)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            visibility = View.GONE
+        }
+        playerPage.view.addView(
+            gestureHudTv,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+        )
+        playerPage.view.addView(
+            unlockBtn,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(28)
+            },
+        )
 
         ViewCompat.setOnApplyWindowInsetsListener(playerPage.view) { _, insets ->
             val bars = insets.getInsets(
@@ -148,6 +256,14 @@ class PhonePlayerActivity : Activity() {
             playerPage.applySystemBarInsets(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+
+        val audioMgr = getSystemService(AudioManager::class.java)
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        var downX = 0f
+        var downY = 0f
+        var swipeMode = SwipeGestureMode.NONE
+        var startBrightness = 0.5f
+        var startVolFrac = 0.5f
 
         val gestureDetector = GestureDetector(
             this,
@@ -169,10 +285,84 @@ class PhonePlayerActivity : Activity() {
                 }
             },
         )
-        playerPage.tapCatcher.setOnTouchListener { _, ev ->
-            gestureDetector.onTouchEvent(ev)
+        playerPage.tapCatcher.setOnTouchListener { view, ev ->
+            if (touchLocked) {
+                if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                    showUnlockTemporarily()
+                }
+                return@setOnTouchListener true
+            }
+            if (isInPictureInPictureMode || playerPage.isAudioOnlyDriveModeVisible) {
+                return@setOnTouchListener true
+            }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    swipeMode = SwipeGestureMode.NONE
+                    gestureDetector.onTouchEvent(ev)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - downX
+                    val dy = ev.y - downY
+                    if (swipeMode == SwipeGestureMode.NONE &&
+                        view.width > 0 &&
+                        abs(dy) > touchSlop &&
+                        abs(dy) > abs(dx) * 1.3f
+                    ) {
+                        swipeMode = if (downX < view.width / 2f) {
+                            startBrightness = currentScreenBrightness()
+                            SwipeGestureMode.BRIGHTNESS
+                        } else {
+                            val maxV = audioMgr?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+                            val curV = audioMgr?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: (maxV / 2)
+                            startVolFrac = curV.toFloat() / maxV.toFloat()
+                            SwipeGestureMode.VOLUME
+                        }
+                    }
+                    when (swipeMode) {
+                        SwipeGestureMode.BRIGHTNESS -> {
+                            val span = (view.height * 0.65f).coerceAtLeast(120f)
+                            val next = (startBrightness + (downY - ev.y) / span).coerceIn(0.05f, 1.0f)
+                            window.attributes = window.attributes.apply { screenBrightness = next }
+                            showGestureHud("Brightness ${(next * 100f).roundToInt()}%")
+                        }
+                        SwipeGestureMode.VOLUME -> {
+                            val span = (view.height * 0.65f).coerceAtLeast(120f)
+                            val nextFrac = (startVolFrac + (downY - ev.y) / span).coerceIn(0f, 1f)
+                            if (audioMgr != null) {
+                                val maxV = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                val target = (nextFrac * maxV).roundToInt().coerceIn(0, maxV)
+                                audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                            }
+                            showGestureHud("Volume ${(nextFrac * 100f).roundToInt()}%")
+                        }
+                        SwipeGestureMode.NONE -> {
+                            gestureDetector.onTouchEvent(ev)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (swipeMode != SwipeGestureMode.NONE) {
+                        swipeMode = SwipeGestureMode.NONE
+                        ui.removeCallbacks(hideGestureHud)
+                        ui.postDelayed(hideGestureHud, 800L)
+                    } else {
+                        gestureDetector.onTouchEvent(ev)
+                    }
+                }
+                else -> gestureDetector.onTouchEvent(ev)
+            }
             true
         }
+
+        ContextCompat.registerReceiver(
+            this,
+            pipReceiver,
+            IntentFilter(ACTION_PIP_TOGGLE),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        pipReceiverRegistered = true
 
         setContentView(playerPage.view)
         ViewCompat.requestApplyInsets(playerPage.view)
@@ -184,6 +374,7 @@ class PhonePlayerActivity : Activity() {
 
         playerPage.start(initialRequest)
         updateKeepScreenOn()
+        updatePipParams()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -213,10 +404,37 @@ class PhonePlayerActivity : Activity() {
         if (hasFocus) applyImmersiveBars()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            !tornDown &&
+            !touchLocked &&
+            !isInPictureInPictureMode &&
+            ::player.isInitialized &&
+            player.isPlaying
+        ) {
+            enterPipNow()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (tornDown || !::playerPage.isInitialized) return
+        playerPage.setPipMode(isInPictureInPictureMode)
+        if (isInPictureInPictureMode) {
+            ui.removeCallbacks(hideUnlockBtn)
+            ui.removeCallbacks(hideGestureHud)
+            if (::unlockBtn.isInitialized) unlockBtn.visibility = View.GONE
+            if (::gestureHudTv.isInitialized) gestureHudTv.visibility = View.GONE
+        } else {
+            applyImmersiveBars()
+        }
+    }
+
     override fun onStop() {
         if (!tornDown && !isChangingConfigurations && ::playerPage.isInitialized) {
             playerPage.saveProgressNow()
-            if (player.isPlaying) {
+            if (!isInPictureInPictureMode && player.isPlaying) {
                 player.pause()
                 showOverlayOnResume = true
             }
@@ -226,12 +444,99 @@ class PhonePlayerActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (touchLocked) {
+            showUnlockTemporarily()
+            return
+        }
         if (!tornDown && ::playerPage.isInitialized) {
             playerPage.handleBack()
             return
         }
         @Suppress("DEPRECATION")
         super.onBackPressed()
+    }
+
+    private fun setTouchLocked(locked: Boolean) {
+        touchLocked = locked
+        if (locked) {
+            if (::playerPage.isInitialized) {
+                playerPage.overlay.visibility = View.GONE
+                playerPage.showStatusToast("Screen locked · tap to unlock")
+            }
+            showUnlockTemporarily()
+        } else {
+            ui.removeCallbacks(hideUnlockBtn)
+            if (::unlockBtn.isInitialized) unlockBtn.visibility = View.GONE
+            if (::playerPage.isInitialized) playerPage.showOverlayTemporarily()
+        }
+        updatePipParams()
+    }
+
+    private fun showUnlockTemporarily() {
+        if (!::unlockBtn.isInitialized) return
+        unlockBtn.visibility = View.VISIBLE
+        ui.removeCallbacks(hideUnlockBtn)
+        ui.postDelayed(hideUnlockBtn, 3200L)
+    }
+
+    private fun showGestureHud(text: String) {
+        if (!::gestureHudTv.isInitialized) return
+        gestureHudTv.text = text
+        gestureHudTv.visibility = View.VISIBLE
+        ui.removeCallbacks(hideGestureHud)
+        ui.postDelayed(hideGestureHud, 1200L)
+    }
+
+    private fun currentScreenBrightness(): Float {
+        val attr = window.attributes.screenBrightness
+        if (attr in 0f..1f) return attr
+        val sys = runCatching {
+            AndroidSettings.System.getInt(contentResolver, AndroidSettings.System.SCREEN_BRIGHTNESS)
+        }.getOrDefault(128)
+        return (sys / 255f).coerceIn(0.05f, 1.0f)
+    }
+
+    private fun supportsPip(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val playing = ::player.isInitialized && player.isPlaying
+        val icon = Icon.createWithResource(this, if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        val label = if (playing) "Pause" else "Play"
+        val intent = Intent(ACTION_PIP_TOGGLE).setPackage(packageName)
+        val pi = PendingIntent.getBroadcast(
+            this,
+            101,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val action = RemoteAction(icon, label, label, pi)
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(listOf(action))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(playing && !touchLocked)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        if (tornDown || !supportsPip()) return
+        runCatching { setPictureInPictureParams(buildPipParams()) }
+    }
+
+    private fun enterPipNow() {
+        if (tornDown || isInPictureInPictureMode) return
+        if (!supportsPip()) {
+            if (::playerPage.isInitialized) {
+                playerPage.showStatusToast("Picture-in-Picture unavailable on this device")
+            }
+            return
+        }
+        if (::playerPage.isInitialized) {
+            playerPage.setPipMode(true)
+        }
+        runCatching { enterPictureInPictureMode(buildPipParams()) }
     }
 
     private fun applyImmersiveBars() {
@@ -270,6 +575,10 @@ class PhonePlayerActivity : Activity() {
         if (tornDown) return
         tornDown = true
         ui.removeCallbacksAndMessages(null)
+        if (pipReceiverRegistered) {
+            pipReceiverRegistered = false
+            runCatching { unregisterReceiver(pipReceiver) }
+        }
         CarLink.removeListener(carStateListener)
         CarLink.unregisterPhonePlayer(phoneHandle)
         if (::app.isInitialized) {
@@ -299,6 +608,7 @@ class PhonePlayerActivity : Activity() {
 
     companion object {
         const val EXTRA_PLAY_REQUEST = "play_request_json"
+        private const val ACTION_PIP_TOGGLE = "io.github.stremioauto.PIP_TOGGLE_PLAY"
 
         @Volatile
         internal var activeInstance: PhonePlayerActivity? = null

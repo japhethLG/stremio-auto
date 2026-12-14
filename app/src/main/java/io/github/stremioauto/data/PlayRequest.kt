@@ -16,6 +16,7 @@ data class PlayRequest(
     val addonId: String? = null,
     val startPositionMs: Long = 0L,
     val seriesVideos: List<SeriesVideoRef> = emptyList(),
+    val fallbackStreams: List<FallbackStreamRef> = emptyList(),
 ) {
     fun streamItem(): StreamItem? = StreamItem.fromRawJson(streamJson)
 
@@ -39,4 +40,11 @@ data class PlayRequest(
 data class SeriesVideoRef(
     val videoId: String,
     val episodeLabel: String,
+)
+
+@Serializable
+data class FallbackStreamRef(
+    val streamJson: String,
+    val addonName: String,
+    val addonId: String? = null,
 )

@@ -13,11 +13,14 @@ import io.github.stremioauto.data.MetaDetail
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.ProgressStore
 import io.github.stremioauto.data.Repository
+import io.github.stremioauto.data.SeriesVideoRef
 import io.github.stremioauto.data.Settings
+import io.github.stremioauto.data.StreamAutoPicker
 import io.github.stremioauto.data.StreamBadgeParser
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamResolver
 import io.github.stremioauto.data.SubtitleItem
+import io.github.stremioauto.data.Video
 import io.github.stremioauto.server.BuiltInServerController
 import io.github.stremioauto.server.EngineHelpers
 import kotlinx.coroutines.CoroutineScope
@@ -285,6 +288,90 @@ class OfflineDownloadManager(
         pumpQueue()
         notifyListeners(immediate = true)
         return DownloadStartResult.Started(store.get(id) ?: record)
+    }
+
+    data class BatchDownloadSummary(
+        val queued: Int,
+        val alreadySaved: Int,
+        val skipped: Int,
+        val waitingWifi: Int,
+        val failedReason: String? = null,
+    )
+
+    /**
+     * One-tap "Road Trip Pack": resolves each requested episode's best downloadable stream using
+     * [StreamAutoPicker] and queues them into the concurrency-1 offline download queue.
+     */
+    fun enqueueSeriesBatch(
+        meta: MetaDetail,
+        episodes: List<Video>,
+        allowCellular: Boolean = false,
+        queueForWifiIfMetered: Boolean = true,
+        onComplete: (BatchDownloadSummary) -> Unit = {},
+    ) {
+        scope.launch {
+            val repo = repositoryProvider()
+            val prefs = settings.autoPickPrefs()
+            val seriesRefs = meta.orderedVideos().map { SeriesVideoRef(it.id, it.fullLabel()) }
+            var queued = 0
+            var alreadySaved = 0
+            var skipped = 0
+            var waitingWifi = 0
+            var failedReason: String? = null
+
+            for (ep in episodes) {
+                val existing = store.findByVideoId(ep.id).any { it.status != DownloadStatus.FAILED }
+                if (existing) {
+                    alreadySaved++
+                    continue
+                }
+                val groups = runCatching { repo.streams(meta.type, ep.id) }.getOrDefault(emptyList())
+                val ranked = StreamAutoPicker.rank(
+                    groups = groups,
+                    prefs = prefs,
+                    serverReachable = true,
+                    downloadableOnly = true,
+                )
+                val best = ranked.firstOrNull()
+                if (best == null) {
+                    skipped++
+                    continue
+                }
+                val raw = best.stream.rawJsonString()
+                val req = PlayRequest(
+                    metaId = meta.id,
+                    type = meta.type,
+                    videoId = ep.id,
+                    name = meta.name.ifBlank { meta.id },
+                    poster = meta.poster,
+                    episodeLabel = ep.fullLabel(),
+                    streamJson = raw,
+                    addonName = best.addonName,
+                    addonId = best.addonId,
+                    startPositionMs = 0L,
+                    seriesVideos = seriesRefs,
+                )
+                when (val res = enqueue(req, meta, allowCellular = allowCellular, replaceExisting = false, queueForWifiIfMetered = queueForWifiIfMetered)) {
+                    is DownloadStartResult.Started -> {
+                        queued++
+                        if (res.record.status == DownloadStatus.WAITING_FOR_WIFI) waitingWifi++
+                    }
+                    is DownloadStartResult.AlreadyExists -> alreadySaved++
+                    is DownloadStartResult.InsufficientSpace -> {
+                        failedReason = "Storage limit reached (${formatBytesShort(res.availableBytes)} free)"
+                        break
+                    }
+                    is DownloadStartResult.NeedsCellularConfirm -> {
+                        failedReason = "On mobile data — enable cellular or connect to Wi-Fi"
+                        break
+                    }
+                    is DownloadStartResult.NeedsReplaceConfirm -> alreadySaved++
+                    is DownloadStartResult.Unsupported -> skipped++
+                }
+            }
+            val summary = BatchDownloadSummary(queued, alreadySaved, skipped, waitingWifi, failedReason)
+            ui.post { onComplete(summary) }
+        }
     }
 
     /**

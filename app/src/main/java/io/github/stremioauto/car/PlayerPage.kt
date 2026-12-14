@@ -13,6 +13,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -24,13 +25,16 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import io.github.stremioauto.AppGraph
 import io.github.stremioauto.R
 import io.github.stremioauto.data.PlayRequest
 import io.github.stremioauto.data.SeriesVideoRef
+import io.github.stremioauto.data.SkipSegment
 import io.github.stremioauto.data.StreamItem
 import io.github.stremioauto.data.StreamResolver
+import io.github.stremioauto.data.SubtitleEdge
 import io.github.stremioauto.data.VideoAspect
 import io.github.stremioauto.offline.DownloadRecord
 import io.github.stremioauto.offline.DownloadStartResult
@@ -46,6 +50,7 @@ import io.github.stremioauto.ui.accentButtonBg
 import io.github.stremioauto.ui.cardBg
 import io.github.stremioauto.ui.dp
 import io.github.stremioauto.ui.gradientBg
+import io.github.stremioauto.ui.loadPoster
 import io.github.stremioauto.ui.playButtonBg
 import io.github.stremioauto.ui.pressableBg
 import io.github.stremioauto.ui.roundedBg
@@ -78,7 +83,19 @@ class PlayerPage(
     private val onSwitchTarget: (() -> Unit)? = null,
     private val switchTargetIconRes: Int = R.drawable.ic_directions_car,
     private val switchTargetLabel: String = "Auto",
+    private val isCarPlayer: Boolean = true,
+    private val onEnterPip: (() -> Unit)? = null,
+    private val onToggleTouchLock: (() -> Unit)? = null,
 ) : CarPlayer.Listener {
+
+    private enum class SleepMode(val label: String, val minutes: Int) {
+        OFF("Sleep", 0),
+        END_OF_EPISODE("Sleep: Ep end", -1),
+        MIN_15("Sleep: 15m", 15),
+        MIN_30("Sleep: 30m", 30),
+        MIN_45("Sleep: 45m", 45),
+        MIN_60("Sleep: 60m", 60),
+    }
 
     private val ui = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -90,11 +107,30 @@ class PlayerPage(
     private var loadJob: Job? = null
     private var nextEpisodeJob: Job? = null
     private var statsJob: Job? = null
+    private var skipIntroJob: Job? = null
+    private var subDelayJob: Job? = null
     private var pendingNextRequest: PlayRequest? = null
     private var lastSavedAt = 0L
     private var lastStatsAt = 0L
     private var skipTotal = 0
     private var skipAt = 0L
+
+    // Smart Skip Intro state
+    private var skipSegments: List<SkipSegment> = emptyList()
+    private var activeSkipSegment: SkipSegment? = null
+    private var manualSkipDismissed = false
+    private var skipIntroHiddenForPip = false
+
+    // Sleep timer state
+    private var sleepMode: SleepMode = SleepMode.OFF
+    private var sleepEndAtMs: Long = 0L
+
+    // Auto-failover backup stream state
+    internal var stallFailoverMs: Long = DEFAULT_STALL_FAILOVER_MS
+    private var failoverCount: Int = 0
+    private var failoverVideoId: String? = null
+    private var bufferingSinceUptimeMs: Long = 0L
+    private var bufferingPosMs: Long = -1L
 
     private val hideOverlay = Runnable {
         if (!isTrackPickerVisible) {
@@ -102,7 +138,10 @@ class PlayerPage(
         }
     }
     private val hideSkip = Runnable { skipBubble.visibility = View.GONE }
+    private val hideStatusToast = Runnable { statusToastTv.visibility = View.GONE }
     private val fireCountdown = Runnable { playPendingNextNow() }
+    private val sleepTimerRunnable = Runnable { onSleepTimerExpired() }
+    private val stallWatchdogRunnable = Runnable { checkStallFailover() }
 
     private val titleTv = TextView(ctx).apply {
         tag = "player:title"
@@ -275,6 +314,27 @@ class PlayerPage(
         applyVisualSettings()
         showOverlayTemporarily()
     }
+    private val audioOnlyLabelTv = TextView(ctx)
+    private val audioOnlyBtn = actionPill(R.drawable.ic_headphones, "Audio", "player:audio_only_btn", audioOnlyLabelTv) {
+        toggleAudioOnlyMode()
+    }
+    private val sleepLabelTv = TextView(ctx)
+    private val sleepBtn = actionPill(R.drawable.ic_timer, SleepMode.OFF.label, "player:sleep_btn", sleepLabelTv) {
+        cycleSleepTimer()
+        showOverlayTemporarily()
+    }
+    private val pipBtn: LinearLayout? = onEnterPip?.let { action ->
+        actionPill(R.drawable.ic_pip, "PiP", "player:pip_btn") {
+            action()
+        }
+    }
+    private val lockBtn: LinearLayout? = onToggleTouchLock?.let { action ->
+        actionPill(R.drawable.ic_lock, "Lock", "player:lock_btn") {
+            overlay.visibility = View.GONE
+            ui.removeCallbacks(hideOverlay)
+            action()
+        }
+    }
 
     private lateinit var overlayTopBar: LinearLayout
     private lateinit var overlayBottomBar: LinearLayout
@@ -378,15 +438,24 @@ class PlayerPage(
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, ctx.dp(8), 0, 0)
-                    addView(tracksBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = ctx.dp(10)
-                    })
-                    addView(speedBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = ctx.dp(10)
-                    })
-                    addView(aspectBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    fun addPill(v: View) {
+                        addView(v, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = ctx.dp(10)
+                        })
+                    }
+                    addPill(tracksBtn)
+                    addPill(speedBtn)
+                    addPill(aspectBtn)
+                    addPill(audioOnlyBtn)
+                    addPill(sleepBtn)
+                    pipBtn?.let { addPill(it) }
+                    lockBtn?.let { addPill(it) }
                 }
-                addView(quickRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                val quickScroll = HorizontalScrollView(ctx).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(quickRow, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+                }
+                addView(quickScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
             addView(glassDock, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
@@ -454,6 +523,282 @@ class PlayerPage(
         tag = "player:buffering"
         isClickable = false
         isFocusable = false
+        visibility = View.GONE
+    }
+
+    // Audio-Only Drive Mode screen (distraction-free car listening card with large ±15s controls)
+    private val driveModePosterIv = ImageView(ctx).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = roundedBg(UiColors.PLACEHOLDER, 12, ctx)
+        clipToOutline = true
+    }
+    private val driveModeTitleTv = TextView(ctx).apply {
+        setTextColor(Color.WHITE)
+        textSize = 20f
+        weight(700)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val driveModeSubTv = TextView(ctx).apply {
+        setTextColor(UiColors.TEXT_SECONDARY)
+        textSize = 14f
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(0, ctx.dp(4), 0, 0)
+    }
+    private val driveModeSleepBadgeTv = TextView(ctx).apply {
+        setTextColor(UiColors.BADGE_AMBER_TEXT)
+        textSize = 12f
+        weight(700)
+        background = roundedBg(UiColors.BADGE_AMBER_BG, 12, ctx, strokeColor = UiColors.BADGE_AMBER_TEXT, strokeDp = 1)
+        setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4))
+        visibility = View.GONE
+    }
+    private val driveModePlayPauseBtn = ImageButton(ctx).apply {
+        tag = "player:drive_mode_playpause"
+        contentDescription = "Play or pause"
+        setImageResource(R.drawable.ic_pause)
+        setColorFilter(Color.WHITE)
+        background = playButtonBg(ctx, 36)
+        minimumWidth = ctx.dp(72)
+        minimumHeight = ctx.dp(72)
+        setPadding(ctx.dp(16), ctx.dp(16), ctx.dp(16), ctx.dp(16))
+        setOnClickListener { player.toggle() }
+    }
+    private val driveModeRewindBtn = TextView(ctx).apply {
+        tag = "player:drive_mode_rewind"
+        text = "-15s"
+        contentDescription = "Rewind 15 seconds"
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        weight(700)
+        gravity = Gravity.CENTER
+        background = pressableBg(
+            roundedBg(0xCC1E1A36.toInt(), 28, ctx, strokeColor = 0x44FFFFFF, strokeDp = 1),
+            28,
+            ctx,
+        )
+        minimumWidth = ctx.dp(62)
+        minimumHeight = ctx.dp(56)
+        setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+        setOnClickListener { seekAndShowSkip(-15) }
+    }
+    private val driveModeForwardBtn = TextView(ctx).apply {
+        tag = "player:drive_mode_forward"
+        text = "+15s"
+        contentDescription = "Forward 15 seconds"
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        weight(700)
+        gravity = Gravity.CENTER
+        background = pressableBg(
+            roundedBg(0xCC1E1A36.toInt(), 28, ctx, strokeColor = 0x44FFFFFF, strokeDp = 1),
+            28,
+            ctx,
+        )
+        minimumWidth = ctx.dp(62)
+        minimumHeight = ctx.dp(56)
+        setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+        setOnClickListener { seekAndShowSkip(15) }
+    }
+    private val driveModeNextBtn = circleIconButton(R.drawable.ic_skip_next, "Next episode", "player:drive_mode_next") {
+        playNextEpisodeNow()
+    }.apply { visibility = View.GONE }
+    private val driveModePosTv = TextView(ctx).apply {
+        setTextColor(Color.WHITE)
+        textSize = 13.5f
+        weight(700)
+        text = "0:00"
+    }
+    private val driveModeDurTv = TextView(ctx).apply {
+        setTextColor(UiColors.TEXT_SECONDARY)
+        textSize = 13.5f
+        text = "0:00"
+    }
+    private val driveModeSeekBar = SeekBar(ctx).apply {
+        styleSeekBar(this)
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) driveModePosTv.text = Gestures.clock(progress.toLong())
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {
+                player.seekTo(sb.progress * 1000L)
+            }
+        })
+    }
+    private val driveModeSleepLabelTv = TextView(ctx)
+    val driveModePanel: LinearLayout = LinearLayout(ctx).apply {
+        tag = "player:drive_mode_panel"
+        orientation = LinearLayout.VERTICAL
+        isClickable = true
+        setBackgroundColor(0xFF0A0912.toInt())
+        setPadding(ctx.dp(20), ctx.dp(16), ctx.dp(20), ctx.dp(16))
+        visibility = View.GONE
+
+        val topRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ImageButton(ctx).apply {
+                tag = "player:drive_mode_back"
+                contentDescription = ctx.getString(R.string.back)
+                setImageResource(R.drawable.ic_arrow_back)
+                setColorFilter(Color.WHITE)
+                background = pressableBg(roundedBg(0xCC1B1830.toInt(), 22, ctx, strokeColor = 0x38FFFFFF, strokeDp = 1), 22, ctx)
+                minimumWidth = ctx.dp(44)
+                minimumHeight = ctx.dp(44)
+                setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), ctx.dp(10))
+                setOnClickListener { handleBack() }
+            }, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)))
+
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
+                addView(TextView(ctx).apply {
+                    text = "AUDIO-ONLY DRIVE MODE"
+                    setTextColor(UiColors.BADGE_CYAN_TEXT)
+                    textSize = 11.5f
+                    weight(800)
+                    background = roundedBg(UiColors.BADGE_CYAN_BG, 12, ctx, strokeColor = UiColors.BADGE_CYAN_TEXT, strokeDp = 1)
+                    setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4))
+                })
+                addView(driveModeSleepBadgeTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = ctx.dp(8)
+                })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            addView(TextView(ctx).apply {
+                tag = "player:drive_mode_exit"
+                text = "Switch to Video"
+                contentDescription = "Switch to Video"
+                setTextColor(Color.WHITE)
+                textSize = 13.5f
+                weight(700)
+                background = accentButtonBg(ctx, 18)
+                setPadding(ctx.dp(16), ctx.dp(9), ctx.dp(16), ctx.dp(9))
+                setOnClickListener { toggleAudioOnlyMode(false) }
+            })
+        }
+        addView(topRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val centerRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, ctx.dp(12), 0, ctx.dp(12))
+
+            addView(driveModePosterIv, LinearLayout.LayoutParams(ctx.dp(92), ctx.dp(136)).apply {
+                marginEnd = ctx.dp(20)
+            })
+
+            val rightCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(driveModeTitleTv)
+                addView(driveModeSubTv)
+
+                val controls = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, ctx.dp(16), 0, 0)
+                    addView(driveModeRewindBtn)
+                    addView(driveModePlayPauseBtn, LinearLayout.LayoutParams(ctx.dp(72), ctx.dp(72)).apply {
+                        marginStart = ctx.dp(16)
+                        marginEnd = ctx.dp(16)
+                    })
+                    addView(driveModeForwardBtn)
+                    addView(driveModeNextBtn, LinearLayout.LayoutParams(ctx.dp(54), ctx.dp(54)).apply {
+                        marginStart = ctx.dp(14)
+                    })
+                }
+                addView(controls)
+            }
+            addView(rightCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        addView(centerRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val bottomDock = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(0xFF141224.toInt(), 16, ctx, strokeColor = 0x26FFFFFF, strokeDp = 1)
+            setPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(10))
+
+            val seekRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(driveModePosTv)
+                addView(driveModeSeekBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = ctx.dp(10)
+                    marginEnd = ctx.dp(10)
+                })
+                addView(driveModeDurTv)
+            }
+            addView(seekRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            val quickActions = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, ctx.dp(8), 0, 0)
+                addView(actionPill(R.drawable.ic_subtitles, "Audio Track", "player:drive_mode_tracks") {
+                    showTrackPicker()
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = ctx.dp(10)
+                })
+                addView(actionPill(R.drawable.ic_timer, SleepMode.OFF.label, "player:drive_mode_sleep", driveModeSleepLabelTv) {
+                    cycleSleepTimer()
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = ctx.dp(10)
+                })
+                addView(actionPill(R.drawable.ic_layers, ctx.getString(R.string.streams_label), "player:drive_mode_streams") {
+                    stopAndSave()
+                    (onChooseStreams ?: onExitToStreams)()
+                })
+            }
+            addView(quickActions)
+        }
+        addView(bottomDock, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    // Floating Smart Skip Intro / +85s button (tappable even when overlay is hidden)
+    private val skipIntroLabelTv = TextView(ctx).apply {
+        text = "+85s Skip Intro"
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        weight(700)
+        includeFontPadding = false
+        setSingleLine(true)
+        setPadding(ctx.dp(6), 0, 0, 0)
+    }
+    val skipIntroBtn: LinearLayout = LinearLayout(ctx).apply {
+        tag = "player:skip_intro"
+        contentDescription = "Skip Intro"
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = pressableBg(
+            roundedBg(0xE618152C.toInt(), 20, ctx, strokeColor = UiColors.ACCENT_LIGHT, strokeDp = 1),
+            20,
+            ctx,
+        )
+        minimumHeight = ctx.dp(42)
+        setPadding(ctx.dp(14), ctx.dp(8), ctx.dp(16), ctx.dp(8))
+        addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_fast_forward)
+            setColorFilter(UiColors.ACCENT_LIGHT)
+        }, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)))
+        addView(skipIntroLabelTv)
+        visibility = View.GONE
+        setOnClickListener { performSkipIntroClick() }
+    }
+
+    // Transient floating status pill (auto-failover, sleep timer, subtitle sync feedback)
+    private val statusToastTv = TextView(ctx).apply {
+        tag = "player:status_toast"
+        isClickable = false
+        isFocusable = false
+        setTextColor(Color.WHITE)
+        textSize = 13.5f
+        weight(700)
+        background = roundedBg(0xE81C1834.toInt(), 18, ctx, strokeColor = UiColors.ACCENT_LIGHT, strokeDp = 1)
+        setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(8))
         visibility = View.GONE
     }
 
@@ -555,7 +900,9 @@ class PlayerPage(
 
     val isCountdownVisible: Boolean get() = countdownPanel.visibility == View.VISIBLE
     val isTrackPickerVisible: Boolean get() = tracksPanel.visibility == View.VISIBLE
+    val isAudioOnlyDriveModeVisible: Boolean get() = driveModePanel.visibility == View.VISIBLE
     val hasNextEpisode: Boolean get() = currentRequest?.nextEpisode() != null
+    internal val activeSleepModeLabel: String get() = sleepLabelTv.text.toString()
 
     internal val tapCatcher: View = View(ctx).apply {
         tag = "player:tap_catcher"
@@ -568,9 +915,53 @@ class PlayerPage(
         switchTargetBtn?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    fun setPipMode(inPip: Boolean) {
+        skipIntroHiddenForPip = inPip
+        if (inPip) {
+            ui.removeCallbacks(hideOverlay)
+            overlay.visibility = View.GONE
+            tracksPanel.visibility = View.GONE
+            downloadMenuPanel.visibility = View.GONE
+            skipIntroBtn.visibility = View.GONE
+            statusToastTv.visibility = View.GONE
+            dragPanel.visibility = View.GONE
+            skipBubble.visibility = View.GONE
+        } else {
+            updateSkipIntroPill(player.positionMs)
+        }
+    }
+
+    fun isSkipIntroHit(rootView: View, x: Float, y: Float): Boolean {
+        if (skipIntroBtn.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        val rootLoc = IntArray(2)
+        skipIntroBtn.getLocationOnScreen(loc)
+        rootView.getLocationOnScreen(rootLoc)
+        val l = (loc[0] - rootLoc[0]).toFloat()
+        val t = (loc[1] - rootLoc[1]).toFloat()
+        val r = l + skipIntroBtn.width
+        val b = t + skipIntroBtn.height
+        return r > l && b > t && x in l..r && y in t..b
+    }
+
+    fun performSkipIntroClick() {
+        val seg = activeSkipSegment
+        if (seg != null) {
+            player.seekTo(seg.endMs)
+            activeSkipSegment = null
+            skipIntroBtn.visibility = View.GONE
+            showSkipMessage("Skipped ${seg.label}")
+        } else {
+            manualSkipDismissed = true
+            skipIntroBtn.visibility = View.GONE
+            seekAndShowSkip(85)
+        }
+    }
+
     fun applySystemBarInsets(left: Int, top: Int, right: Int, bottom: Int) {
         overlayTopBar.setPadding(ctx.dp(18) + left, ctx.dp(14) + top, ctx.dp(18) + right, ctx.dp(20))
         overlayBottomBar.setPadding(ctx.dp(16) + left, ctx.dp(14), ctx.dp(16) + right, ctx.dp(12) + bottom)
+        driveModePanel.setPadding(ctx.dp(20) + left, ctx.dp(16) + top, ctx.dp(20) + right, ctx.dp(16) + bottom)
     }
 
     init {
@@ -578,9 +969,23 @@ class PlayerPage(
         playerView.player = player.exoPlayer
         view.addView(tapCatcher, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         view.addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.addView(driveModePanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.addView(
+            skipIntroBtn,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = ctx.dp(20)
+                bottomMargin = ctx.dp(116)
+            },
+        )
         view.addView(bufferingSpinner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         view.addView(skipBubble, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         view.addView(dragPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        view.addView(
+            statusToastTv,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = ctx.dp(20)
+            },
+        )
         view.addView(countdownPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         view.addView(tracksPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         view.addView(errorPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -595,7 +1000,25 @@ class PlayerPage(
             VideoAspect.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             VideoAspect.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         }
-        playerView.subtitleView?.setFractionalTextSize(app.settings.subtitleSize.fraction)
+        playerView.subtitleView?.let { sv ->
+            sv.setApplyEmbeddedStyles(false)
+            val edgeType = when (app.settings.subtitleEdge) {
+                SubtitleEdge.OUTLINE -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                SubtitleEdge.SHADOW -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                SubtitleEdge.NONE -> CaptionStyleCompat.EDGE_TYPE_NONE
+            }
+            sv.setStyle(
+                CaptionStyleCompat(
+                    app.settings.subtitleColor.argb,
+                    app.settings.subtitleBgOpacity.argb,
+                    Color.TRANSPARENT,
+                    edgeType,
+                    Color.BLACK,
+                    null,
+                ),
+            )
+            sv.setFractionalTextSize(app.settings.subtitleSize.fraction)
+        }
         aspectLabelTv.text = app.settings.aspect.label
     }
 
@@ -604,8 +1027,24 @@ class PlayerPage(
         hideTrackPicker()
         loadJob?.cancel()
         statsJob?.cancel()
+        skipIntroJob?.cancel()
+        subDelayJob?.cancel()
+        ui.removeCallbacks(stallWatchdogRunnable)
+        bufferingSinceUptimeMs = 0L
+        bufferingPosMs = -1L
+
+        if (failoverVideoId != request.videoId) {
+            failoverVideoId = request.videoId
+            failoverCount = 0
+        }
+
         currentRequest = request
         app.settings.lastPlayRequestJson = request.toJson()
+
+        skipSegments = emptyList()
+        activeSkipSegment = null
+        manualSkipDismissed = false
+        skipIntroBtn.visibility = View.GONE
 
         titleTv.text = request.name
         subtitleTv.text = request.episodeLabel ?: request.addonName
@@ -615,9 +1054,31 @@ class PlayerPage(
         downloadMenuPanel.visibility = View.GONE
         errorPanel.visibility = View.GONE
         bufferingSpinner.visibility = View.VISIBLE
+
+        if (isCarPlayer && app.settings.audioOnlyDriveModeInCar && !player.isAudioOnlyMode) {
+            player.setAudioOnlyMode(true)
+        }
+        syncAudioOnlyUi()
         applyVisualSettings()
         onPlayStarted(request)
         onStateForTemplatesChanged()
+
+        // Async zero-account Skip Intro lookup (never blocks playback)
+        if (app.settings.skipIntroEnabled && isEpisodeRequest(request)) {
+            skipIntroJob = scope.launch {
+                val segs = try {
+                    app.skipIntro.fetchSegments(request.metaId, request.videoId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (currentRequest === request) {
+                    skipSegments = segs
+                    updateSkipIntroPill(player.positionMs)
+                }
+            }
+        }
 
         // Fast zero-network path when this video is already completed offline
         if (app.downloads.findCompleted(request.videoId) != null) {
@@ -834,8 +1295,9 @@ class PlayerPage(
     }
 
     fun showOverlayTemporarily() {
-        if (errorPanel.visibility == View.VISIBLE || isCountdownVisible) return
+        if (errorPanel.visibility == View.VISIBLE || isCountdownVisible || isAudioOnlyDriveModeVisible) return
         syncSeekUi(player.positionMs, player.durationMs)
+        updateSleepUi()
         overlay.visibility = View.VISIBLE
         refreshDownloadPill()
         ui.removeCallbacks(hideOverlay)
@@ -843,6 +1305,185 @@ class PlayerPage(
             ui.postDelayed(hideOverlay, OVERLAY_TIMEOUT_MS)
         }
         maybeRefreshTorrentStats(force = true)
+    }
+
+    fun toggleAudioOnlyMode(explicit: Boolean? = null) {
+        val target = explicit ?: !player.isAudioOnlyMode
+        player.setAudioOnlyMode(target)
+        syncAudioOnlyUi()
+        if (!target) {
+            // Re-bind TextureView surface after clearVideoSurface() so video frames render immediately
+            playerView.player = null
+            playerView.player = player.exoPlayer
+            showOverlayTemporarily()
+        }
+    }
+
+    private fun syncAudioOnlyUi() {
+        val audioOnly = player.isAudioOnlyMode
+        audioOnlyLabelTv.text = if (audioOnly) "Video" else "Audio"
+        if (audioOnly) {
+            ui.removeCallbacks(hideOverlay)
+            overlay.visibility = View.GONE
+            skipIntroBtn.visibility = View.GONE
+            driveModePanel.visibility = View.VISIBLE
+            val req = currentRequest
+            driveModeTitleTv.text = req?.name.orEmpty()
+            driveModeSubTv.text = req?.episodeLabel ?: req?.addonName.orEmpty()
+            loadPoster(driveModePosterIv, req?.poster, app.imageLoader)
+            driveModeNextBtn.visibility = if (req?.nextEpisode() != null) View.VISIBLE else View.GONE
+            driveModePlayPauseBtn.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+            syncSeekUi(player.positionMs, player.durationMs)
+            updateSleepUi()
+        } else {
+            driveModePanel.visibility = View.GONE
+        }
+    }
+
+    private fun cycleSleepTimer() {
+        val modes = SleepMode.entries
+        sleepMode = modes[(modes.indexOf(sleepMode) + 1) % modes.size]
+        ui.removeCallbacks(sleepTimerRunnable)
+        when {
+            sleepMode.minutes > 0 -> {
+                val delayMs = sleepMode.minutes * 60_000L
+                sleepEndAtMs = SystemClock.uptimeMillis() + delayMs
+                ui.postDelayed(sleepTimerRunnable, delayMs)
+                showStatusToast("Sleep timer: ${sleepMode.minutes} min")
+            }
+            sleepMode == SleepMode.END_OF_EPISODE -> {
+                sleepEndAtMs = 0L
+                showStatusToast("Sleep timer: end of episode")
+            }
+            else -> {
+                sleepEndAtMs = 0L
+                showStatusToast("Sleep timer off")
+            }
+        }
+        updateSleepUi()
+    }
+
+    private fun onSleepTimerExpired() {
+        sleepMode = SleepMode.OFF
+        sleepEndAtMs = 0L
+        updateSleepUi()
+        if (currentRequest != null) {
+            player.pause()
+            saveProgressNow()
+            showStatusToast("Sleep timer paused playback")
+        }
+    }
+
+    private fun cancelSleepTimer() {
+        ui.removeCallbacks(sleepTimerRunnable)
+        sleepMode = SleepMode.OFF
+        sleepEndAtMs = 0L
+        updateSleepUi()
+    }
+
+    private fun updateSleepUi() {
+        val label = when {
+            sleepEndAtMs > 0L -> {
+                val remMs = (sleepEndAtMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+                val remMin = ((remMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+                "Sleep: ${remMin}m"
+            }
+            else -> sleepMode.label
+        }
+        sleepLabelTv.text = label
+        driveModeSleepLabelTv.text = label
+        if (sleepMode == SleepMode.OFF) {
+            driveModeSleepBadgeTv.visibility = View.GONE
+        } else {
+            driveModeSleepBadgeTv.text = label
+            driveModeSleepBadgeTv.visibility = View.VISIBLE
+        }
+    }
+
+    private fun isEpisodeRequest(request: PlayRequest): Boolean =
+        request.type.equals("series", ignoreCase = true) ||
+            request.videoId.contains(':') ||
+            !request.episodeLabel.isNullOrBlank()
+
+    private fun updateSkipIntroPill(positionMs: Long) {
+        val req = currentRequest
+        if (req == null ||
+            !app.settings.skipIntroEnabled ||
+            skipIntroHiddenForPip ||
+            isAudioOnlyDriveModeVisible ||
+            errorPanel.visibility == View.VISIBLE ||
+            isCountdownVisible ||
+            isTrackPickerVisible
+        ) {
+            skipIntroBtn.visibility = View.GONE
+            return
+        }
+        val matched = skipSegments.firstOrNull { seg ->
+            positionMs >= seg.startMs && positionMs < (seg.endMs - 1_500L)
+        }
+        if (matched != null) {
+            activeSkipSegment = matched
+            skipIntroLabelTv.text = "Skip ${matched.label}"
+            skipIntroBtn.visibility = View.VISIBLE
+            return
+        }
+        activeSkipSegment = null
+        if (isEpisodeRequest(req) && !manualSkipDismissed && positionMs in 2_000L..300_000L) {
+            skipIntroLabelTv.text = "+85s Skip Intro"
+            skipIntroBtn.visibility = View.VISIBLE
+        } else {
+            skipIntroBtn.visibility = View.GONE
+        }
+    }
+
+    private fun showSkipMessage(text: String) {
+        skipBubble.text = text
+        skipBubble.visibility = View.VISIBLE
+        ui.removeCallbacks(hideSkip)
+        ui.postDelayed(hideSkip, 1100L)
+    }
+
+    fun showStatusToast(message: String) {
+        statusToastTv.text = message
+        statusToastTv.visibility = View.VISIBLE
+        ui.removeCallbacks(hideStatusToast)
+        ui.postDelayed(hideStatusToast, 3200L)
+    }
+
+    private fun tryFailover(reason: String): Boolean {
+        val req = currentRequest ?: return false
+        if (!app.settings.autoFailoverEnabled || player.isPlayingOffline) return false
+        if (failoverCount >= MAX_AUTO_FAILOVERS) return false
+        if (req.fallbackStreams.isEmpty()) return false
+
+        val nextFallback = req.fallbackStreams.first()
+        val remaining = req.fallbackStreams.drop(1)
+        val resumePos = player.positionMs.takeIf { it > 0L } ?: req.startPositionMs
+        failoverCount++
+        val nextReq = req.copy(
+            streamJson = nextFallback.streamJson,
+            addonName = nextFallback.addonName,
+            addonId = nextFallback.addonId,
+            startPositionMs = resumePos,
+            fallbackStreams = remaining,
+        )
+        showStatusToast("Switched to backup stream (${nextFallback.addonName})")
+        start(nextReq)
+        return true
+    }
+
+    private fun checkStallFailover() {
+        val req = currentRequest ?: return
+        if (bufferingSinceUptimeMs <= 0L) return
+        if (!app.settings.autoFailoverEnabled || player.isPlayingOffline || req.fallbackStreams.isEmpty()) return
+        val stalledFor = SystemClock.uptimeMillis() - bufferingSinceUptimeMs
+        if (player.playbackState == Player.STATE_BUFFERING &&
+            player.exoPlayer.playWhenReady &&
+            stalledFor >= stallFailoverMs &&
+            player.positionMs <= bufferingPosMs + 500L
+        ) {
+            tryFailover("Stream stalled")
+        }
     }
 
     fun attachPlayerView() {
@@ -864,7 +1505,10 @@ class PlayerPage(
         errorPanel.visibility = View.GONE
         bufferingSpinner.visibility = if (player.playbackState == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
         playPauseBtn.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
-        attachPlayerView()
+        if (!player.isAudioOnlyMode) {
+            attachPlayerView()
+        }
+        syncAudioOnlyUi()
         applyVisualSettings()
         syncSeekUi(player.positionMs, player.durationMs)
         refreshDownloadPill()
@@ -873,13 +1517,21 @@ class PlayerPage(
     private fun syncSeekUi(positionMs: Long, durationMs: Long) {
         val durSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
         val posSec = (positionMs / 1000L).toInt().coerceAtLeast(0)
+        val clampedPos = posSec.coerceAtMost(durSec)
+        val posClock = Gestures.clock(posSec.toLong())
+        val durClock = Gestures.clock(durSec.toLong())
         seekBar.max = durSec
-        seekBar.progress = posSec.coerceAtMost(durSec)
-        posTv.text = Gestures.clock(posSec.toLong())
-        durTv.text = Gestures.clock(durSec.toLong())
+        seekBar.progress = clampedPos
+        posTv.text = posClock
+        durTv.text = durClock
+        driveModeSeekBar.max = durSec
+        driveModeSeekBar.progress = clampedPos
+        driveModePosTv.text = posClock
+        driveModeDurTv.text = durClock
     }
 
     fun toggleOverlay() {
+        if (isAudioOnlyDriveModeVisible) return
         if (isTrackPickerVisible) {
             hideTrackPicker()
             return
@@ -895,6 +1547,7 @@ class PlayerPage(
     fun showTrackPicker() {
         if (errorPanel.visibility == View.VISIBLE || isCountdownVisible) return
         ui.removeCallbacks(hideOverlay)
+        skipIntroBtn.visibility = View.GONE
         renderTrackPickerRows()
         tracksPanel.visibility = View.VISIBLE
     }
@@ -902,7 +1555,8 @@ class PlayerPage(
     fun hideTrackPicker() {
         if (tracksPanel.visibility != View.VISIBLE) return
         tracksPanel.visibility = View.GONE
-        if (overlay.visibility == View.VISIBLE) {
+        updateSkipIntroPill(player.positionMs)
+        if (overlay.visibility == View.VISIBLE && !isAudioOnlyDriveModeVisible) {
             showOverlayTemporarily()
         }
     }
@@ -929,11 +1583,70 @@ class PlayerPage(
 
         val subTracks = player.subtitleTracks()
         tracksListContainer.addView(trackSectionHeader("Subtitles"))
+        tracksListContainer.addView(subtitleSyncRow())
         subTracks.forEach { choice ->
             tracksListContainer.addView(trackRowView("track:sub:${choice.id}", choice) {
                 player.selectSubtitleTrack(choice)
                 renderTrackPickerRows()
             })
+        }
+    }
+
+    private fun subtitleSyncRow(): LinearLayout {
+        val delayLabel = TextView(ctx).apply {
+            tag = "track:sub_delay_label"
+            text = "Sync: ${formatDelayLabel(player.subtitleDelayMs)}"
+            setTextColor(UiColors.TEXT_PRIMARY)
+            textSize = 13.5f
+            weight(700)
+            gravity = Gravity.CENTER
+        }
+        fun adjustBy(deltaMs: Long, reset: Boolean = false) {
+            val target = if (reset) 0L else (player.subtitleDelayMs + deltaMs).coerceIn(-10_000L, 10_000L)
+            subDelayJob?.cancel()
+            subDelayJob = scope.launch {
+                val applied = player.applySubtitleDelay(target, app.http)
+                if (!applied && !player.hasAdjustableSubtitles) {
+                    showStatusToast("Subtitle sync works on external/offline subtitles")
+                } else {
+                    showStatusToast("Subtitle sync: ${formatDelayLabel(player.subtitleDelayMs)}")
+                }
+                if (isTrackPickerVisible) {
+                    renderTrackPickerRows()
+                }
+            }
+        }
+        fun syncBtn(label: String, tagName: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
+            tag = tagName
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            weight(700)
+            gravity = Gravity.CENTER
+            background = pressableBg(roundedBg(0xFF282442.toInt(), 10, ctx, strokeColor = 0x33FFFFFF, strokeDp = 1), 10, ctx)
+            setPadding(ctx.dp(10), ctx.dp(7), ctx.dp(10), ctx.dp(7))
+            setOnClickListener { onClick() }
+        }
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(0xFF1A1730.toInt(), 12, ctx, strokeColor = 0x26FFFFFF, strokeDp = 1)
+            setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = ctx.dp(8) }
+
+            addView(syncBtn("-250ms", "track:sub_delay_minus") { adjustBy(-250L) })
+            addView(delayLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = ctx.dp(6)
+                marginEnd = ctx.dp(6)
+            })
+            addView(syncBtn("+250ms", "track:sub_delay_plus") { adjustBy(250L) })
+            addView(syncBtn("Reset", "track:sub_delay_reset") { adjustBy(0L, reset = true) }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = ctx.dp(6) })
         }
     }
 
@@ -1034,10 +1747,23 @@ class PlayerPage(
 
     fun stopAndSave() {
         cancelCountdown()
+        cancelSleepTimer()
         hideTrackPicker()
         loadJob?.cancel()
         statsJob?.cancel()
+        skipIntroJob?.cancel()
+        subDelayJob?.cancel()
+        ui.removeCallbacks(stallWatchdogRunnable)
+        ui.removeCallbacks(hideStatusToast)
+        bufferingSinceUptimeMs = 0L
+        bufferingPosMs = -1L
+        skipIntroBtn.visibility = View.GONE
+        statusToastTv.visibility = View.GONE
         saveProgressNow()
+        if (player.isAudioOnlyMode) {
+            player.setAudioOnlyMode(false)
+            driveModePanel.visibility = View.GONE
+        }
         player.stop()
         currentRequest = null
     }
@@ -1152,11 +1878,32 @@ class PlayerPage(
         } else {
             View.GONE
         }
-        playPauseBtn.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        val icon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
+        playPauseBtn.setImageResource(icon)
+        driveModePlayPauseBtn.setImageResource(icon)
         speedLabelTv.text = formatSpeedLabel(player.playbackSpeed)
         if (!isPlaying && playbackState == Player.STATE_READY) {
             saveProgressNow()
         }
+
+        // Track continuous buffering stalls for automatic backup-stream failover
+        if (playbackState == Player.STATE_BUFFERING &&
+            player.exoPlayer.playWhenReady &&
+            currentRequest?.fallbackStreams?.isNotEmpty() == true &&
+            app.settings.autoFailoverEnabled &&
+            !player.isPlayingOffline
+        ) {
+            if (bufferingSinceUptimeMs == 0L) {
+                bufferingSinceUptimeMs = SystemClock.uptimeMillis()
+                bufferingPosMs = player.positionMs
+                ui.removeCallbacks(stallWatchdogRunnable)
+                ui.postDelayed(stallWatchdogRunnable, stallFailoverMs)
+            }
+        } else {
+            bufferingSinceUptimeMs = 0L
+            ui.removeCallbacks(stallWatchdogRunnable)
+        }
+
         onStateForTemplatesChanged()
     }
 
@@ -1168,9 +1915,18 @@ class PlayerPage(
 
     override fun onPositionTick(positionMs: Long, durationMs: Long) {
         if (currentRequest == null) return
-        if (overlay.visibility == View.VISIBLE) {
+        if (overlay.visibility == View.VISIBLE || isAudioOnlyDriveModeVisible) {
             syncSeekUi(positionMs, durationMs)
-            maybeRefreshTorrentStats()
+            updateSleepUi()
+            if (overlay.visibility == View.VISIBLE) {
+                maybeRefreshTorrentStats()
+            }
+        }
+        updateSkipIntroPill(positionMs)
+
+        if (bufferingSinceUptimeMs > 0L && positionMs > bufferingPosMs + 1_000L) {
+            bufferingSinceUptimeMs = 0L
+            ui.removeCallbacks(stallWatchdogRunnable)
         }
 
         val now = SystemClock.uptimeMillis()
@@ -1181,8 +1937,13 @@ class PlayerPage(
     }
 
     override fun onError(message: String) {
+        if (tryFailover(message)) return
+        bufferingSinceUptimeMs = 0L
+        ui.removeCallbacks(stallWatchdogRunnable)
         bufferingSpinner.visibility = View.GONE
         overlay.visibility = View.GONE
+        driveModePanel.visibility = View.GONE
+        skipIntroBtn.visibility = View.GONE
         tracksPanel.visibility = View.GONE
         errorMsgTv.text = message
         errorPanel.visibility = View.VISIBLE
@@ -1193,6 +1954,12 @@ class PlayerPage(
         val req = currentRequest ?: return
         app.progress.markWatched(req.videoId)
         app.downloads.onVideoMarkedWatched(req.videoId)
+        if (sleepMode == SleepMode.END_OF_EPISODE) {
+            cancelSleepTimer()
+            stopAndSave()
+            onExitToDetail()
+            return
+        }
         val nextEp = req.nextEpisode()
         if (!app.settings.autoplayNext || nextEp == null) {
             stopAndSave()
@@ -1210,6 +1977,8 @@ class PlayerPage(
             pendingNextRequest = nextReq
             countdownTitleTv.text = "Next: ${nextEp.episodeLabel}"
             overlay.visibility = View.GONE
+            driveModePanel.visibility = View.GONE
+            skipIntroBtn.visibility = View.GONE
             tracksPanel.visibility = View.GONE
             countdownPanel.visibility = View.VISIBLE
             ui.removeCallbacks(fireCountdown)
@@ -1219,10 +1988,15 @@ class PlayerPage(
 
     fun release() {
         cancelCountdown()
+        cancelSleepTimer()
         loadJob?.cancel()
         statsJob?.cancel()
+        skipIntroJob?.cancel()
+        subDelayJob?.cancel()
         ui.removeCallbacks(hideOverlay)
         ui.removeCallbacks(hideSkip)
+        ui.removeCallbacks(hideStatusToast)
+        ui.removeCallbacks(stallWatchdogRunnable)
         player.removeListener(this)
         app.downloads.removeListener(downloadsListener)
         playerView.player = null
@@ -1284,10 +2058,19 @@ class PlayerPage(
     companion object {
         private const val OVERLAY_TIMEOUT_MS = 5500L
         private const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
+        private const val DEFAULT_STALL_FAILOVER_MS = 18_000L
+        private const val MAX_AUTO_FAILOVERS = 3
         private val SPEED_STEPS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
         private fun formatSpeedLabel(speed: Float): String =
             if (speed == 1.0f) "1.0×" else if (speed == 2.0f) "2.0×" else "${speed}×"
+
+        private fun formatDelayLabel(delayMs: Long): String {
+            if (delayMs == 0L) return "0.00s"
+            val sign = if (delayMs > 0L) "+" else "-"
+            val absSec = kotlin.math.abs(delayMs) / 1000.0
+            return String.format("%s%.2fs", sign, absSec)
+        }
 
         private fun formatBitrate(bytesPerSec: Long): String {
             return when {

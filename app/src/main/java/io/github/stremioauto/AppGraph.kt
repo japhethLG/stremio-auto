@@ -6,6 +6,7 @@ import io.github.stremioauto.data.Account
 import io.github.stremioauto.data.ProgressStore
 import io.github.stremioauto.data.Repository
 import io.github.stremioauto.data.Settings
+import io.github.stremioauto.data.SkipIntroClient
 import io.github.stremioauto.data.StremioApi
 import io.github.stremioauto.offline.OfflineDownloadManager
 import io.github.stremioauto.server.BuiltInServerController
@@ -75,6 +76,7 @@ object AppGraph {
         val repository: Repository = Repository(http, api, settings, account, progress) {
             settings.effectiveServerUrl(context)
         }
+        val skipIntro: SkipIntroClient = SkipIntroClient(http)
         val downloads: OfflineDownloadManager = OfflineDownloadManager(
             context = context,
             http = http,

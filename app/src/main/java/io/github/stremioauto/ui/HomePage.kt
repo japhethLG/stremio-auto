@@ -149,7 +149,8 @@ class HomePage(
             try {
                 val addons = if (online) repo.addons() else emptyList()
                 val cw = if (online) repo.continueWatching() else repo.progress.localEntries()
-                val refs = AddonClient.boardCatalogs(addons).filter { !it.catalog.hasRequiredExtras() }
+                val rawRefs = AddonClient.boardCatalogs(addons).filter { !it.catalog.hasRequiredExtras() }
+                val refs = navigator.app.settings.applyHomeRowPreferences(rawRefs)
 
                 val keep = refs.map { it.key }.toSet()
                 catalogModels.keys.retainAll(keep)

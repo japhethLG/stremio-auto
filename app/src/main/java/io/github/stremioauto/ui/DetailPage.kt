@@ -1,15 +1,25 @@
 package io.github.stremioauto.ui
 
+import android.app.AlertDialog
 import android.content.Context
+import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.stremioauto.R
 import io.github.stremioauto.data.MetaDetail
+import io.github.stremioauto.data.PlayRequest
+import io.github.stremioauto.data.SeriesVideoRef
+import io.github.stremioauto.data.StreamAutoPicker
 import io.github.stremioauto.data.Video
+import io.github.stremioauto.offline.DownloadStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +57,15 @@ class DetailPage(
     private var detail: MetaDetail? = null
     private var selectedSeason = 1
     private var job: Job? = null
+    private var autoPickJob: Job? = null
     private var streams: StreamsSection? = null
     private var seasonPills: TabPills? = null
+    private var batchDlLabelTv: TextView? = null
+    private val downloadsListener: () -> Unit = {
+        if (detail?.hasSeriesEpisodes() == true) {
+            refreshEpisodes()
+        }
+    }
 
     private val actions = DetailActions(ctx, config, showWatched = !type.equals("series", ignoreCase = true)).apply {
         library.setOnClickListener {
@@ -69,7 +86,7 @@ class DetailPage(
         imageLoader = imageLoader,
         progress = repo.progress,
         fallbackThumb = { detail?.background ?: detail?.poster },
-        onClick = { ep -> detail?.let { navigator.openStreams(it, ep) } },
+        onClick = { ep -> detail?.let { onEpisodeClicked(it, ep) } },
         onToggleWatched = { ep ->
             if (repo.progress.isVideoWatched(ep.id)) repo.progress.markUnwatched(ep.id) else repo.progress.markWatched(ep.id)
             refreshEpisodes()
@@ -113,6 +130,7 @@ class DetailPage(
 
     init {
         list.adapter = concat
+        navigator.app.downloads.addListener(downloadsListener)
         if (config.isCar) {
             carLogo.bind(initialName, null)
             loadTransparent(backdrop.first, initialPoster, imageLoader)
@@ -244,11 +262,45 @@ class DetailPage(
             }
             pills.set(seasons.map { TabPills.Tab("$it", if (it == 0) "Specials" else "Season $it") }, "$selectedSeason")
             seasonPills = pills
-            val bar = FrameLayout(ctx).apply {
+            val batchLabel = TextView(ctx).apply {
+                text = "Next 3"
+                setTextColor(Color.WHITE)
+                textSize = (if (config.isCar) 12.5f else 13f) * config.textScale
+                weight(700)
+                includeFontPadding = false
+                setSingleLine(true)
+                setPadding(ctx.dp(6), 0, 0, 0)
+            }
+            batchDlLabelTv = batchLabel
+            val batchBtn = LinearLayout(ctx).apply {
+                tag = "detail:batch_download"
+                contentDescription = "Download Next 3"
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = pressableBg(
+                    roundedBg(UiColors.SURFACE_ELEVATED, 20, ctx, strokeColor = UiColors.ACCENT, strokeDp = 1),
+                    20,
+                    ctx,
+                )
+                minimumHeight = ctx.dp(if (config.isCar) 40 else 38)
+                setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(14), ctx.dp(6))
+                addView(ImageView(ctx).apply {
+                    setImageResource(R.drawable.ic_download)
+                    setColorFilter(UiColors.ACCENT_LIGHT)
+                }, LinearLayout.LayoutParams(ctx.dp(16), ctx.dp(16)))
+                addView(batchLabel)
+                setOnClickListener { onBatchDownloadClicked(m) }
+            }
+            val bar = LinearLayout(ctx).apply {
                 tag = "detail:seasons"
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 val h = if (config.isCar) 0 else 18
                 setPadding(ctx.dp(h), ctx.dp(if (config.isCar) 0 else 20), ctx.dp(h), ctx.dp(if (config.isCar) 8 else 8))
-                addView(pills.view)
+                addView(pills.view, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(batchBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = ctx.dp(8)
+                })
             }
             if (config.isCar) carRightHeader.addView(bar) else concat.addAdapter(SingleViewAdapter(bar, 101))
             concat.addAdapter(episodes)
@@ -281,7 +333,13 @@ class DetailPage(
         phoneInfo.addView(metaLine(ctx, config, m), LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(18) })
+        ).apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(14) })
+        if (!m.hasSeriesEpisodes()) {
+            phoneInfo.addView(playBestButton(m), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = ctx.dp(16) })
+        }
         val desc = descriptionView(ctx, config, m.description, 6)
         desc.setOnClickListener { desc.maxLines = if (desc.maxLines > 6) 6 else 60 }
         phoneInfo.addView(desc)
@@ -306,6 +364,12 @@ class DetailPage(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = ctx.dp(12) })
+        if (!m.hasSeriesEpisodes()) {
+            carInfo.addView(playBestButton(m), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = ctx.dp(10) })
+        }
         val genres = m.allGenres.take(5)
         if (genres.isNotEmpty()) {
             carInfo.addView(chipRow(ctx, config, genres), LinearLayout.LayoutParams(
@@ -327,6 +391,190 @@ class DetailPage(
         }
     }
 
+    private fun playBestButton(m: MetaDetail): LinearLayout = LinearLayout(ctx).apply {
+        tag = "detail:play_best"
+        contentDescription = "Play Best"
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = playButtonBg(ctx, 22)
+        minimumHeight = ctx.dp(if (config.isCar) 44 else 42)
+        setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(20), ctx.dp(8))
+        addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_play_arrow)
+            setColorFilter(Color.WHITE)
+        }, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)))
+        addView(TextView(ctx).apply {
+            text = "Play Best"
+            setTextColor(Color.WHITE)
+            textSize = (if (config.isCar) 14f else 14.5f) * config.textScale
+            weight(700)
+            includeFontPadding = false
+            setPadding(ctx.dp(6), 0, 0, 0)
+        })
+        setOnClickListener { playBestMovie(m) }
+    }
+
+    private fun playBestMovie(m: MetaDetail) {
+        if (streams?.playBestLoadedIfReady() == true) return
+        val vid = m.streamVideoId(null)
+        val offline = navigator.app.downloads.findCompleted(vid)
+        if (offline != null) {
+            val resumeMs = repo.progress.resumePositionMs(offline.videoId, offline.streamJson)
+            config.onStream(offline.toPlayRequest(startPositionMs = resumeMs))
+            return
+        }
+        autoPickJob?.cancel()
+        autoPickJob = scope.launch {
+            val groups = try {
+                repo.streams(m.type, vid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val ranked = StreamAutoPicker.rank(groups, navigator.app.settings.autoPickPrefs(), serverReachable = true)
+            val best = ranked.firstOrNull()
+            if (best != null) {
+                val raw = best.stream.rawJsonString()
+                val resumeMs = repo.progress.resumePositionMs(vid, raw)
+                val fallbacks = StreamAutoPicker.buildFallbackRefs(ranked, chosenStreamJson = raw, maxCount = 4)
+                config.onStream(
+                    PlayRequest(
+                        metaId = m.id,
+                        type = m.type,
+                        videoId = vid,
+                        name = m.name.ifBlank { m.id },
+                        poster = m.poster,
+                        streamJson = raw,
+                        addonName = best.addonName,
+                        addonId = best.addonId,
+                        startPositionMs = resumeMs,
+                        fallbackStreams = fallbacks,
+                    ),
+                )
+            } else if (!config.isCar) {
+                Toast.makeText(ctx, "No streams available for auto-pick", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun onEpisodeClicked(m: MetaDetail, ep: Video) {
+        if (!navigator.app.settings.autoPickStreamEnabled) {
+            navigator.openStreams(m, ep)
+            return
+        }
+        val offline = navigator.app.downloads.findCompleted(ep.id)
+        val seriesRefs = m.orderedVideos().map { SeriesVideoRef(it.id, it.fullLabel()) }
+        if (offline != null) {
+            val resumeMs = repo.progress.resumePositionMs(offline.videoId, offline.streamJson)
+            config.onStream(
+                offline.toPlayRequest(startPositionMs = resumeMs).copy(
+                    episodeLabel = ep.fullLabel(),
+                    seriesVideos = seriesRefs,
+                ),
+            )
+            return
+        }
+        autoPickJob?.cancel()
+        autoPickJob = scope.launch {
+            val groups = try {
+                repo.streams(m.type, ep.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val ranked = StreamAutoPicker.rank(groups, navigator.app.settings.autoPickPrefs(), serverReachable = true)
+            val best = ranked.firstOrNull()
+            if (best != null) {
+                val raw = best.stream.rawJsonString()
+                val resumeMs = repo.progress.resumePositionMs(ep.id, raw)
+                val fallbacks = StreamAutoPicker.buildFallbackRefs(ranked, chosenStreamJson = raw, maxCount = 4)
+                config.onStream(
+                    PlayRequest(
+                        metaId = m.id,
+                        type = m.type,
+                        videoId = ep.id,
+                        name = m.name.ifBlank { m.id },
+                        poster = m.poster,
+                        episodeLabel = ep.fullLabel(),
+                        streamJson = raw,
+                        addonName = best.addonName,
+                        addonId = best.addonId,
+                        startPositionMs = resumeMs,
+                        seriesVideos = seriesRefs,
+                        fallbackStreams = fallbacks,
+                    ),
+                )
+            } else {
+                navigator.openStreams(m, ep)
+            }
+        }
+    }
+
+    private fun selectNextEpisodesForBatch(m: MetaDetail, count: Int): List<Video> {
+        val seasonEps = m.episodesForSeason(selectedSeason)
+        val allOrdered = m.orderedVideos()
+        val startIdx = seasonEps.firstOrNull()?.let { first -> allOrdered.indexOfFirst { it.id == first.id } } ?: 0
+        val forward = if (startIdx >= 0) allOrdered.drop(startIdx) else allOrdered
+        val unwatched = forward.filter { ep ->
+            !repo.progress.isVideoWatched(ep.id) &&
+                navigator.app.downloads.findByVideoId(ep.id).none { it.status != DownloadStatus.FAILED }
+        }
+        return (if (unwatched.isNotEmpty()) unwatched else seasonEps).take(count)
+    }
+
+    private fun onBatchDownloadClicked(m: MetaDetail) {
+        val next3 = selectNextEpisodesForBatch(m, 3)
+        val seasonEps = m.episodesForSeason(selectedSeason)
+        if (config.isCar) {
+            queueBatchEpisodes(m, next3)
+            return
+        }
+        val seasonLabel = if (selectedSeason == 0) "Specials" else "Season $selectedSeason"
+        AlertDialog.Builder(ctx)
+            .setTitle("Road Trip Pack")
+            .setMessage("Automatically pick the best stream for each episode and download them one by one for offline viewing.")
+            .setPositiveButton("Next ${next3.size} unwatched") { _, _ ->
+                queueBatchEpisodes(m, next3)
+            }
+            .setNeutralButton("Entire $seasonLabel (${seasonEps.size})") { _, _ ->
+                queueBatchEpisodes(m, seasonEps)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun queueBatchEpisodes(m: MetaDetail, eps: List<Video>) {
+        if (eps.isEmpty()) {
+            if (!config.isCar) Toast.makeText(ctx, "No episodes to download", Toast.LENGTH_SHORT).show()
+            return
+        }
+        batchDlLabelTv?.text = "Queueing…"
+        navigator.app.downloads.enqueueSeriesBatch(
+            meta = m,
+            episodes = eps,
+            allowCellular = false,
+            queueForWifiIfMetered = true,
+        ) { summary ->
+            val msg = buildString {
+                if (summary.queued > 0) {
+                    append("Queued ${summary.queued} ep${if (summary.queued == 1) "" else "s"}")
+                    if (summary.waitingWifi > 0) append(" (Wi-Fi)")
+                } else if (summary.alreadySaved > 0) {
+                    append("Already saved offline")
+                } else {
+                    append(summary.failedReason ?: "No downloadable streams found")
+                }
+            }
+            batchDlLabelTv?.text = if (summary.queued > 0) "Queued ${summary.queued}" else "Next 3"
+            if (!config.isCar) {
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            }
+            refreshEpisodes()
+        }
+    }
+
     override fun scrollBy(dx: Int, dy: Int) {
         if (abs(dx) > abs(dy)) {
             val pills = seasonPills
@@ -337,6 +585,7 @@ class DetailPage(
     }
 
     override fun release() {
+        navigator.app.downloads.removeListener(downloadsListener)
         scope.cancel()
     }
 }

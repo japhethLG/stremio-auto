@@ -115,7 +115,11 @@ class CarSurfaceHost(
         scrollAccumY = 0f
         if (wasActive && inPlayer && !dragSeeking && totalDist < JITTER_TAP_MAX_PX) {
             val pp = playerPage ?: return@Runnable
-            if (pp.errorPanel.visibility != View.VISIBLE && !pp.isCountdownVisible && !pp.isTrackPickerVisible) {
+            if (pp.errorPanel.visibility != View.VISIBLE &&
+                !pp.isCountdownVisible &&
+                !pp.isTrackPickerVisible &&
+                !pp.isAudioOnlyDriveModeVisible
+            ) {
                 if (pp.overlay.visibility != View.VISIBLE) {
                     pp.showOverlayTemporarily()
                 } else {
@@ -127,7 +131,12 @@ class CarSurfaceHost(
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            Settings.KEY_ASPECT, Settings.KEY_SUBTITLE_SIZE -> ui.post { playerPage?.applyVisualSettings() }
+            Settings.KEY_ASPECT,
+            Settings.KEY_SUBTITLE_SIZE,
+            Settings.KEY_SUBTITLE_COLOR,
+            Settings.KEY_SUBTITLE_BG,
+            Settings.KEY_SUBTITLE_EDGE,
+            -> ui.post { playerPage?.applyVisualSettings() }
             Settings.KEY_AUDIO_LANG, Settings.KEY_SUBTITLE_LANG -> ui.post { player?.applyLanguagePreferences() }
             Settings.KEY_LIMIT_CAR_720P -> ui.post { player?.applyVideoCap() }
         }
@@ -151,8 +160,10 @@ class CarSurfaceHost(
         if (display != null && size == displaySize && presentation != null) {
             display?.surface = surface
             player?.setCarDisplaySize(width, height)
-            player?.setVideoDecodingEnabled(true)
-            playerPage?.attachPlayerView()
+            player?.setVideoDecodingEnabled(player?.isAudioOnlyMode != true)
+            if (player?.isAudioOnlyMode != true) {
+                playerPage?.attachPlayerView()
+            }
             if (wasBgAudio && player?.isPlaying == true) {
                 player?.currentRequest?.let { playerPage?.reattachActivePlayback(it) }
             }
@@ -192,7 +203,7 @@ class CarSurfaceHost(
             app.settings.registerListener(prefListener)
         }
         player?.setCarDisplaySize(width, height)
-        player?.setVideoDecodingEnabled(true)
+        player?.setVideoDecodingEnabled(player?.isAudioOnlyMode != true)
 
         val pres = Presentation(appContext, vd.display, R.style.Theme_StremioAuto_Car)
         val pCtx = pres.context
@@ -406,7 +417,14 @@ class CarSurfaceHost(
                 pp.playPendingNextNow()
                 return
             }
-            if (pp.errorPanel.visibility != View.VISIBLE && !pp.isTrackPickerVisible) {
+            if (pp.errorPanel.visibility != View.VISIBLE &&
+                !pp.isTrackPickerVisible &&
+                !pp.isAudioOnlyDriveModeVisible
+            ) {
+                if (pp.isSkipIntroHit(root, x, y)) {
+                    pp.performSkipIntroClick()
+                    return
+                }
                 // Deterministic reveal: whenever the overlay is hidden, ANY tap on the player
                 // screen immediately reveals it without relying on synthetic view hit-testing.
                 if (pp.overlay.visibility != View.VISIBLE) {
@@ -439,7 +457,7 @@ class CarSurfaceHost(
         if (inPlayer) {
             val p = player ?: return
             val pp = playerPage ?: return
-            if (pp.errorPanel.visibility == View.VISIBLE || pp.isCountdownVisible) return
+            if (pp.errorPanel.visibility == View.VISIBLE || pp.isCountdownVisible || pp.isAudioOnlyDriveModeVisible) return
             if (pp.isTrackPickerVisible) {
                 resetScrollJitter()
                 pp.scrollTrackPicker(distanceY.toInt())

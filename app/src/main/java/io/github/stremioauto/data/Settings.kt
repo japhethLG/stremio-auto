@@ -2,6 +2,7 @@ package io.github.stremioauto.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Color
 import io.github.stremioauto.BuildConfig
 import io.github.stremioauto.server.BuiltInServerController
 import kotlinx.serialization.encodeToString
@@ -26,6 +27,36 @@ enum class SubtitleSize(val key: String, val label: String, val fraction: Float)
 
     companion object {
         fun fromKey(key: String?): SubtitleSize = entries.firstOrNull { it.key == key } ?: NORMAL
+    }
+}
+
+enum class SubtitleColor(val key: String, val label: String, val argb: Int) {
+    WHITE("white", "White", Color.WHITE),
+    YELLOW("yellow", "Yellow", 0xFFFFE066.toInt()),
+    CYAN("cyan", "Cyan", 0xFF80F0FF.toInt());
+
+    companion object {
+        fun fromKey(key: String?): SubtitleColor = entries.firstOrNull { it.key == key } ?: WHITE
+    }
+}
+
+enum class SubtitleBgOpacity(val key: String, val label: String, val argb: Int) {
+    NONE("none", "None", Color.TRANSPARENT),
+    SEMI("semi", "Semi-transparent", 0x99000000.toInt()),
+    SOLID("solid", "Solid", 0xE6000000.toInt());
+
+    companion object {
+        fun fromKey(key: String?): SubtitleBgOpacity = entries.firstOrNull { it.key == key } ?: SEMI
+    }
+}
+
+enum class SubtitleEdge(val key: String, val label: String, val captionEdgeType: Int) {
+    OUTLINE("outline", "Outline", 1),
+    SHADOW("shadow", "Drop shadow", 2),
+    NONE("none", "None", 0);
+
+    companion object {
+        fun fromKey(key: String?): SubtitleEdge = entries.firstOrNull { it.key == key } ?: OUTLINE
     }
 }
 
@@ -87,6 +118,92 @@ class Settings(private val prefs: SharedPreferences) {
     var subtitleSize: SubtitleSize
         get() = SubtitleSize.fromKey(prefs.getString(KEY_SUBTITLE_SIZE, SubtitleSize.NORMAL.key))
         set(value) { prefs.edit().putString(KEY_SUBTITLE_SIZE, value.key).apply() }
+
+    var subtitleColor: SubtitleColor
+        get() = SubtitleColor.fromKey(prefs.getString(KEY_SUBTITLE_COLOR, SubtitleColor.WHITE.key))
+        set(value) { prefs.edit().putString(KEY_SUBTITLE_COLOR, value.key).apply() }
+
+    var subtitleBgOpacity: SubtitleBgOpacity
+        get() = SubtitleBgOpacity.fromKey(prefs.getString(KEY_SUBTITLE_BG, SubtitleBgOpacity.SEMI.key))
+        set(value) { prefs.edit().putString(KEY_SUBTITLE_BG, value.key).apply() }
+
+    var subtitleEdge: SubtitleEdge
+        get() = SubtitleEdge.fromKey(prefs.getString(KEY_SUBTITLE_EDGE, SubtitleEdge.OUTLINE.key))
+        set(value) { prefs.edit().putString(KEY_SUBTITLE_EDGE, value.key).apply() }
+
+    var autoPickStreamEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PICK_ENABLED, false)
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_PICK_ENABLED, value).apply() }
+
+    /** 0 = Any (4K), 1080 = 1080p, 720 = 720p. */
+    var autoPickMaxResolution: Int
+        get() = prefs.getInt(KEY_AUTO_PICK_MAX_RES, 1080)
+        set(value) { prefs.edit().putInt(KEY_AUTO_PICK_MAX_RES, value).apply() }
+
+    /** 0 = Any size. */
+    var autoPickMaxSizeGb: Int
+        get() = prefs.getInt(KEY_AUTO_PICK_MAX_SIZE_GB, 0)
+        set(value) { prefs.edit().putInt(KEY_AUTO_PICK_MAX_SIZE_GB, value.coerceAtLeast(0)).apply() }
+
+    var autoPickPreferDebrid: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PICK_PREFER_DEBRID, true)
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_PICK_PREFER_DEBRID, value).apply() }
+
+    var autoPickMinSeeders: Int
+        get() = prefs.getInt(KEY_AUTO_PICK_MIN_SEEDERS, 5)
+        set(value) { prefs.edit().putInt(KEY_AUTO_PICK_MIN_SEEDERS, value.coerceAtLeast(0)).apply() }
+
+    fun autoPickPrefs(): AutoPickPrefs = AutoPickPrefs(
+        maxResolution = autoPickMaxResolution,
+        maxSizeGb = autoPickMaxSizeGb,
+        preferDebrid = autoPickPreferDebrid,
+        minSeeders = autoPickMinSeeders,
+    )
+
+    var autoFailoverEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_FAILOVER, true)
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_FAILOVER, value).apply() }
+
+    var audioOnlyDriveModeInCar: Boolean
+        get() = prefs.getBoolean(KEY_AUDIO_ONLY_DRIVE_MODE, false)
+        set(value) { prefs.edit().putBoolean(KEY_AUDIO_ONLY_DRIVE_MODE, value).apply() }
+
+    var skipIntroEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SKIP_INTRO_ENABLED, true)
+        set(value) { prefs.edit().putBoolean(KEY_SKIP_INTRO_ENABLED, value).apply() }
+
+    var homeRowOrder: List<String>
+        get() {
+            val raw = prefs.getString(KEY_HOME_ROW_ORDER, null) ?: return emptyList()
+            return runCatching { stremioJson.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+        }
+        set(value) {
+            prefs.edit().putString(KEY_HOME_ROW_ORDER, stremioJson.encodeToString(value)).apply()
+        }
+
+    var hiddenHomeRows: Set<String>
+        get() = prefs.getStringSet(KEY_HIDDEN_HOME_ROWS, emptySet()).orEmpty().toSet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_HIDDEN_HOME_ROWS, value.toSet()).apply()
+        }
+
+    fun applyHomeRowPreferences(refs: List<CatalogRef>): List<CatalogRef> {
+        val hidden = hiddenHomeRows
+        val visible = refs.filterNot { it.key in hidden }
+        val order = homeRowOrder
+        if (order.isEmpty()) return visible
+        val rank = order.withIndex().associate { (i, key) -> key to i }
+        return visible.withIndex()
+            .sortedWith(compareBy<IndexedValue<CatalogRef>>({ rank[it.value.key] ?: Int.MAX_VALUE }, { it.index }))
+            .map { it.value }
+    }
+
+    fun resetHomeRowPreferences() {
+        prefs.edit()
+            .remove(KEY_HOME_ROW_ORDER)
+            .remove(KEY_HIDDEN_HOME_ROWS)
+            .apply()
+    }
 
     var preferredAudioLang: String
         get() = prefs.getString(KEY_AUDIO_LANG, null) ?: Locale.getDefault().language.ifBlank { "en" }
@@ -266,6 +383,19 @@ class Settings(private val prefs: SharedPreferences) {
         const val KEY_DOWNLOAD_STORAGE_LIMIT = "download_storage_limit_bytes"
         const val KEY_ASPECT = "aspect"
         const val KEY_SUBTITLE_SIZE = "subtitle_size"
+        const val KEY_SUBTITLE_COLOR = "subtitle_color"
+        const val KEY_SUBTITLE_BG = "subtitle_bg_opacity"
+        const val KEY_SUBTITLE_EDGE = "subtitle_edge"
+        const val KEY_AUTO_PICK_ENABLED = "auto_pick_stream_enabled"
+        const val KEY_AUTO_PICK_MAX_RES = "auto_pick_max_res"
+        const val KEY_AUTO_PICK_MAX_SIZE_GB = "auto_pick_max_size_gb"
+        const val KEY_AUTO_PICK_PREFER_DEBRID = "auto_pick_prefer_debrid"
+        const val KEY_AUTO_PICK_MIN_SEEDERS = "auto_pick_min_seeders"
+        const val KEY_AUTO_FAILOVER = "auto_failover_enabled"
+        const val KEY_AUDIO_ONLY_DRIVE_MODE = "audio_only_drive_mode_car"
+        const val KEY_SKIP_INTRO_ENABLED = "skip_intro_enabled"
+        const val KEY_HOME_ROW_ORDER = "home_row_order_json"
+        const val KEY_HIDDEN_HOME_ROWS = "hidden_home_rows"
         const val KEY_AUDIO_LANG = "preferred_audio_lang"
         const val KEY_SUBTITLE_LANG = "preferred_subtitle_lang"
         const val KEY_AUTOPLAY_NEXT = "autoplay_next"
